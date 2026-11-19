@@ -1,6 +1,6 @@
 /**
  *
- *  Hubitat Package Manager v1.9.16
+ *  Hubitat Package Manager v1.9.17
  *
  *  Copyright 2020 Dominick Meglio
  *
@@ -9,6 +9,13 @@
  *
  *
  *
+ *    csteele v1.9.17   Clarify the download summary when HPM is deferred to its separate self-update.
+ *                         Avoid editor login when HPM is the only update.
+ *                         Correct custom-repository navigation/removal, file-manager download failures, update labels and
+ *                         notification state, and several user-facing spelling errors.
+ *                         Add Select All to Match Up results.
+ *                         Preserve OAuth state during app upgrades without re-reading large source, and always clear Repair progress.
+ *    mavrrick           Fix for Beta Bundle Repair.
  *    csteele v1.9.16   Use the platform updateSelfFromUrl method on Hubitat Platform v2.5.3.103 and newer so
  *                         HPM source replacement is deferred until the self-update invocation exits.
  *                         Retain the asynchronous editor fallback for older platforms and recover
@@ -83,7 +90,7 @@
  *                         added feature to identify Azure search vs sql search
  */
 
-	public static String version()      {  return "v1.9.16"  }
+	public static String version()      {  return "v1.9.17"  }
 	def getThisCopyright(){"&copy; 2020 Dominick Meglio"}
 
 definition(
@@ -229,8 +236,8 @@ def upgradeApp(id,appCode) {
 }
 
 // HPM must update itself from a separate invocation. On platform 2.5.3.103 and newer,
-//   updateSelfFromUrl() defers the source swap until this invocation exits. Older platforms
-//   retain the asynchronous editor fallback.
+// updateSelfFromUrl defers the source swap until this invocation exits. Older platforms
+// retain the asynchronous editor fallback.
 def performHpmSelfUpdate() {
 	def pending = atomicState.pendingHpmSelfUpdate ?: state.pendingHpmSelfUpdate
 	if (!pending?.packageLocation) {
@@ -332,7 +339,7 @@ def performHpmSelfUpdate() {
 }
 
 // This callback is deliberately stable and runs as a fresh invocation. If the editor
-//    accepted the new source, Hubitat resolves this method from the newly compiled app.
+// accepted the new source, Hubitat resolves this method from the newly compiled app.
 def hpmSelfUpdateComplete(resp, data) {
 	def httpStatus
 	def responseData
@@ -368,8 +375,8 @@ def hpmSelfUpdateComplete(resp, data) {
 	finishHpmSelfUpdateSuccess(pending, "HPM self-update callback confirmed")
 }
 
-// The release which introduces updateSelfFromUrl() must itself arrive through the old
-//    editor endpoint. Recover from the known state handoff race during that final transition.
+// The release which introduces updateSelfFromUrl must itself arrive through the old
+// editor endpoint. Recover from the known state handoff race during that final transition.
 def recoverHpmSelfUpdateState(pending) {
 	def packageLocation = pending?.packageLocation ?: state.repositoryListingJSON?.hpm?.location
 	if (!packageLocation)
@@ -466,6 +473,7 @@ def appButtonHandler(btn) {
 			break
 		case "btnBack":
 			state.back = true
+			break
 		case "btnAddRepo":
 			state.customRepo = true
 			break
@@ -475,11 +483,15 @@ def appButtonHandler(btn) {
 		case "btnPkgUnmanaged":
 			state.UnManaged = true
 			break
+		case "btnSelectAllMatches":
+			app.updateSetting("pkgMatches", (state.matchUpSelectionOptions ?: []) as List)
+			break
 		case ~/^btnDeleteRepo(\d+)/:
 			deleteCustomRepository(Matcher.lastMatcher[0][1].toInteger())
 			break
 	}
 }
+
 
 def prefOptions() {
 	state.remove("mainMenu")
@@ -676,9 +688,9 @@ def prefPkgInstall() {
 		section {
 			paragraph "<b>Install a Package</b>"
 			paragraph "How would you like to install this package?"
-			href(name: "prefInstallRepositorySearch", title: "Search by Keywords", required: false, page: "prefInstallRepositorySearch", description: "Search for packages by searching for keywords. <b>This will only include the standard repositories, <i>not</i> custom repositories.</b>")
-			href(name: "prefPkgInstallRepository", title: "Browse by Tags", required: false, page: "prefPkgInstallRepository", description: "Choose a package from a repository browsing by tags. <b>This will include both the standard repositories and any custom repositories you have setup.</b>")
-			href(name: "prefPkgInstallUrl", title: "From a URL", required: false, page: "prefPkgInstallUrl", description: "Install a package using a URL to a specific package. This is an advanced feature, only use it if you know how to find a package's manifest manually.")
+			href(name: "prefInstallRepositorySearch", title: "Search by Keywords", required: false, page: "prefInstallRepositorySearch", description: "<b>Search for packages by searching for keywords. </b>This will only include the standard repositories, <i>not</i> custom repositories.")
+			href(name: "prefPkgInstallRepository", title: "Browse by Tags", required: false, page: "prefPkgInstallRepository", description: "<b>Choose a package from a repository browsing by tags. </b>This will include both the standard repositories and any custom repositories you have setup.")
+			href(name: "prefPkgInstallUrl", title: "From a URL", required: false, page: "prefPkgInstallUrl", description: "<b>Install a package using a URL to a specific package. </b>This is an advanced feature, only use it if you know how to find a package's manifest manually.")
 
 		}
 		section {
@@ -1063,11 +1075,12 @@ def prefInstall() {
 	}
 	else {
 		def primaryApp = state.manifests[pkgInstall]?.apps?.find {it -> it.primary == true }
-		if (primaryApp == null || !launchInstaller)
-			return complete("Installation complete", "The package was sucessfully installed, click Next to return to the Main Menu.")
-		else
-			return complete("Installation complete", "The package was sucessfully installed, click Next to configure your new package.", false, primaryApp.heID)
-
+		if (primaryApp == null || !launchInstaller) {
+			return complete("Installation complete", "The package was successfully installed, click Next to return to the Main Menu.")
+		}
+		else {
+			return complete("Installation complete", "The package was successfully installed, click Next to configure your new package.", false, primaryApp.heID)
+		}
 	}
 }
 
@@ -1478,7 +1491,7 @@ def prefMakePackageChanges() {
 		}
 	}
 	else {
-		return complete("Modification complete", "The package was sucessfully modified, click Next to return to the Main Menu.")
+		return complete("Modification complete", "The package was successfully modified, click Next to return to the Main Menu.")
 	}
 }
 
@@ -1585,6 +1598,8 @@ def performModify() {
 		}
 	}
 
+	state.manifests[pkgModify] = manifest
+	minimizeStoredManifests()
 	atomicState.backgroundActionInProgress = false
 }
 
@@ -1636,15 +1651,17 @@ def prefPkgRepairExecute() {
 	}
 	else {
 		atomicState.refreshIntervalValue = null
-		if (!atomicState.hpmUpgraded)
-			return complete("Repair complete", "The package was sucessfully repaired, click Next to return to the Main Menu.")
+		if (!atomicState.hpmUpgraded) {
+			return complete("Repair complete", "The package was successfully repaired, click Next to return to the Main Menu.")
+		}
 		else {
-			return complete("Repair complete", "The package was sucessfully repaired, click Done to continue.", true)
+			return complete("Repair complete", "The package was successfully repaired, click Done to continue.", true)
 		}
 	}
 }
 
 def performRepair() {
+	try {
 	if (!login())
 		return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", runInBackground)
 
@@ -1719,6 +1736,7 @@ def performRepair() {
 		manifestForRollback = installedManifest
 		for (bundleToInstall in manifest.bundles) {
 			def location = getItemDownloadLocation(bundleToInstall)
+			bundleToInstall.beta = shouldInstallBeta(bundleToInstall) //added to fix bundle beta flag on repair.
 			def bundleContents = bundleFiles[location]
 			setBackgroundStatusMessage("Installing ${location}")
 			if (!installBundle(location)) {
@@ -1734,12 +1752,12 @@ def performRepair() {
 				app.heID = getAppById(installedManifest, app.id).heID
 				app.beta = shouldInstallBeta(app)
 				def location = getItemDownloadLocation(app)
+				if (!enableOAuthBeforeUpgrade(app, installedApps, installedManifest))
+					return rollback("Failed to enable OAuth for app ${location}.  Please notify the package developer.", runInBackground)
 				def sourceCode = getAppSource(app.heID)
 				setBackgroundStatusMessage("Reinstalling ${app.name}")
 				if (upgradeApp(app.heID, appFiles[location])) {
 					completedActions["appUpgrades"] << [heID:app.heID,source:sourceCode]
-					if (app.oauth)
-						enableOAuth(app.heID)
 				}
 				else
 					return rollback("Failed to upgrade app ${location}.  Please notify the package developer.", runInBackground)
@@ -1809,10 +1827,12 @@ def performRepair() {
 	}
 
 	logDebug "Repair complete"
-	if (runInBackground != true)
-		atomicState.backgroundActionInProgress = false
-	else
+	if (runInBackground == true)
 		return true
+	}
+	finally {
+		atomicState.backgroundActionInProgress = false
+	}
 }
 
 // Uninstall a package pathway
@@ -1897,7 +1917,7 @@ def prefUninstall() {
 		}
 	}
 	else {
-		return complete("Uninstall complete", "The package was sucessfully uninstalled, click Next  to return to the Main Menu.")
+		return complete("Uninstall complete", "The package was successfully uninstalled, click Next to return to the Main Menu.")
 	}
 }
 
@@ -2217,6 +2237,7 @@ def prefPkgUpdate() {
 	else if (atomicState.backgroundActionInProgress == false) {
 		if (packagesWithUpdates.size() > 0) {
 			logDebug "Updates available"
+			app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
 			return dynamicPage(name: "prefPkgUpdate", title: "", nextPage: "prefPkgVerifyUpdates", install: false, uninstall: false) {
 				displayHeader(' Update')
 				section {
@@ -2387,14 +2408,14 @@ def forceProduction(pkg, id) {
 
 def performUpdates(runInBackground) {
 	def resultData = [success: null, succeeded: [], failed: [], message: null, selfUpdatePending: false]
-	if (!login()) {
+	def hpmPackageLocation = state.repositoryListingJSON.hpm?.location
+	def hpmSelfUpdateRequested = hpmPackageLocation != null && pkgsToUpdate?.contains(hpmPackageLocation)
+	def packagesToUpdateNow = (pkgsToUpdate ?: []).findAll { it != hpmPackageLocation }
+	if (packagesToUpdateNow.size() > 0 && !login()) {
 		resultData.message = triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", runInBackground)
 		resultData.success = false
 		return resultData
 	}
-	def hpmPackageLocation = state.repositoryListingJSON.hpm?.location
-	def hpmSelfUpdateRequested = hpmPackageLocation != null && pkgsToUpdate?.contains(hpmPackageLocation)
-	def packagesToUpdateNow = (pkgsToUpdate ?: []).findAll { it != hpmPackageLocation }
 
 	// Download all files first to reduce the chances of a network error
 	def downloadedManifests = [:]
@@ -2548,8 +2569,15 @@ def performUpdates(runInBackground) {
 		}
 	}
 
+	def downloadedFileCount = appFiles.size() + driverFiles.size()
+	def downloadedFileNoun = downloadedFileCount == 1 ? "file" : "files"
 	def downloadedBytes = (appFiles.values()*.length().sum() ?: 0) + (driverFiles.values()*.length().sum() ?: 0)
-	logDebug "Downloaded ${appFiles.size() + driverFiles.size()} new source files totalling ${downloadedBytes} chars before starting upgrades"
+	if (hpmSelfUpdateRequested) {
+		logDebug "Downloaded ${downloadedFileCount} additional non-HPM source ${downloadedFileNoun} totalling ${downloadedBytes} chars; HPM will download separately"
+	}
+	else {
+		logDebug "Downloaded ${downloadedFileCount} new source ${downloadedFileNoun} totalling ${downloadedBytes} chars before starting upgrades"
+	}
 
 	def rollbackBytesHeld = 0
 	for (pkg in packagesToUpdateNow) {
@@ -2601,15 +2629,15 @@ def performUpdates(runInBackground) {
 							}
 							else {
 								app.beta = shouldInstallBeta(app) && !forceProduction(pkg, app.id)
-								def sourceCode = getAppSource(app.heID)
-								setBackgroundStatusMessage("Upgrading ${app.name}")
-								rollbackBytesHeld += (sourceCode?.length() ?: 0)
-								logDebug "Rollback buffer holding ${rollbackBytesHeld} chars across ${completedActions['appUpgrades'].size() + completedActions['driverUpgrades'].size() + 1} items before upgrading ${app.name}"
-								if (upgradeApp(app.heID, appFiles[location])) {
-									completedActions["appUpgrades"] << [heID:app.heID,source:sourceCode]
-									if (app.oauth)
-										enableOAuth(app.heID)
-									upgradeSucceeded = true
+								if (enableOAuthBeforeUpgrade(app, currentAppList, installedManifest)) {
+									def sourceCode = getAppSource(app.heID)
+									setBackgroundStatusMessage("Upgrading ${app.name}")
+									rollbackBytesHeld += (sourceCode?.length() ?: 0)
+									logDebug "Rollback buffer holding ${rollbackBytesHeld} chars across ${completedActions['appUpgrades'].size() + completedActions['driverUpgrades'].size() + 1} items before upgrading ${app.name}"
+									if (upgradeApp(app.heID, appFiles[location])) {
+										completedActions["appUpgrades"] << [heID:app.heID,source:sourceCode]
+										upgradeSucceeded = true
+									}
 								}
 							}
 						}
@@ -2842,13 +2870,10 @@ def prefPkgMatchUp() {
 }
 
 def prefPkgMatchUpVerify() {
-	if (state.mainMenu)
-		return prefOptions()
-	if (errorOccurred == true) {
-		return buildErrorPage(errorTitle, errorMessage)
-	}
+	if (state.mainMenu) { return prefOptions() }
+	if (errorOccurred == true) { return buildErrorPage(errorTitle, errorMessage) }
 
-    	if (atomicState.backgroundActionInProgress == null) {
+	if (atomicState.backgroundActionInProgress == null) {
 		logDebug "Performing Package Matching"
 		atomicState.backgroundActionInProgress = true
 		performPackageMatchup()
@@ -2874,12 +2899,14 @@ def prefPkgMatchUpVerify() {
 				itemsForList << ["${pkg.location}":"${pkg.name} - matched (${appAndDriverMatches})"]
 			}
 			itemsForList = itemsForList.sort { it-> it.value}
+			state.matchUpSelectionOptions = itemsForList.keySet() as List
 			return dynamicPage(name: "prefPkgMatchUpVerify", title: "", nextPage: "prefPkgMatchUpComplete", install: false, uninstall: false) {
 				displayHeader(' MatchUp')
 				section {
 					paragraph "<b>Found Matching Packages</b>"
 					paragraph "The following matches were found. There is a possibility that some may have matched incorrectly. Only check off the items that you believe are correct."
 					input "pkgMatches", "enum", title: "Choose packages to match", required: true, multiple: true, options: itemsForList
+					input "btnSelectAllMatches", "button", title: "Select All Matches", width: 3
 					input "pkgUpToDate", "bool", title: "Assume that packages are up-to-date? If set, the currently installed version will be marked as up-to-date. If not set, next time you run an update check this package will be updated."
 				}
 				if (!state.firstRun) {
@@ -2891,6 +2918,7 @@ def prefPkgMatchUpVerify() {
 			}
 		}
 		else {
+			state.remove("matchUpSelectionOptions")
 			state.firstRun = false
 			return complete("Match Up Complete", "No matching packages were found, click Next to return to the Main Menu.")
 		}
@@ -3149,6 +3177,7 @@ def prefPkgMatchUpComplete() {
 		}
 	}
 	state.fastTrackResults = null
+	state.remove("matchUpSelectionOptions")
 	state.firstRun = false
 	return dynamicPage(name: "prefPkgMatchUpComplete", title: "", install: true, uninstall: false) {
 		displayHeader(' MatchUp')
@@ -3408,10 +3437,13 @@ def checkForUpdates() {
 	def packagesWithUpdates = packagesWithLabels?.keySet() as List
 
 
-	if (packagesWithUpdates?.size() == 0)
+	if (packagesWithUpdates?.size() == 0) {
 		app.updateLabel("Hubitat Package Manager")
+		state.updatesNotified = false
+	}
 	else {
 		allUpgradeCount = packagesWithUpdates?.size()?: 0
+		app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
 
 		if (notifyUpdatesAvailable && !state.updatesNotified) {
 			logDebug "Sending update notification"
@@ -3420,50 +3452,59 @@ def checkForUpdates() {
 		}
 
 		if (autoUpdateMode != "Never") {
-			if (isHubSecurityEnabled() && !hpmSecurity) {
-				log.error "Hub security is enabled but not configured in Package Manager. Updates cannot be installed."
-				if (notifyOnFailure) {
-					notifyUpdateFailureDevices*.deviceNotification(buildNotification("Hub security is enabled but not configured in Package Manager. Updates cannot be installed."))
-				}
-				return
+			if (autoUpdateMode == "Include") {
+				packagesWithUpdates.removeIf { hasUpdate -> appsToAutoUpdate.find { it == hasUpdate} == null }
+			}
+			else if (autoUpdateMode == "Exclude") {
+				packagesWithUpdates.removeIf { hasUpdate -> appsNotToAutoUpdate.find { it == hasUpdate} != null }
 			}
 
-			if (autoUpdateMode == "Include")
-				packagesWithUpdates.removeIf { hasUpdate -> appsToAutoUpdate.find { it == hasUpdate} == null }
-			else if (autoUpdateMode == "Exclude")
-				packagesWithUpdates.removeIf { hasUpdate -> appsNotToAutoUpdate.find { it == hasUpdate} != null }
-
 			if (packagesWithUpdates?.size() > 0) {
+				def hpmPackageLocation = state.repositoryListingJSON.hpm?.location
+				def hpmSelfUpdateSelected = hpmPackageLocation != null && packagesWithUpdates.contains(hpmPackageLocation)
+				def editorLoginRequired = packagesWithUpdates.any { it != hpmPackageLocation } ||
+					(hpmSelfUpdateSelected && !verifyHEVersion("2.5.3.103"))
+				if (editorLoginRequired && isHubSecurityEnabled() && !hpmSecurity) {
+					log.error "Hub security is enabled but not configured in Package Manager. Updates cannot be installed."
+					if (notifyOnFailure) {
+						notifyUpdateFailureDevices*.deviceNotification(buildNotification("Hub security is enabled but not configured in Package Manager. Updates cannot be installed."))
+					}
+					return
+				}
+
 				app.updateSetting("pkgsToUpdate", packagesWithUpdates)
 				pkgsToUpdate = packagesWithUpdates
 				def result = null
 				try {
 					result = performUpdates(true)
 					if (result.success == true) {
+						if (packagesWithUpdates.size() < allUpgradeCount) {
+							app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
+						}
+						else {
+							app.updateLabel("Hubitat Package Manager")
+						}
 						if (notifyOnSuccess) {
-							if (!notifySpecificPackages && result.selfUpdatePending != true)
+							if (!notifySpecificPackages && result.selfUpdatePending != true) {
 								notifyUpdateSuccessDevices*.deviceNotification(buildNotification("The packages were updated successfully"))
-							if (packagesWithUpdates.size() < allUpgradeCount)
-								app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
-							else
-								app.updateLabel("Hubitat Package Manager")
+							}
 						}
 					}
 					else {
 						log.warn "Automatic update failure: ${result}"
 						if (notifyOnFailure) {
-							if (!notifySpecificPackages)
+							if (!notifySpecificPackages) {
 								notifyUpdateFailureDevices*.deviceNotification(buildNotification("One or more packages failed to automatically update. Check the logs for more information"))
-							app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
+							}
 						}
 					}
 				}
 				catch (e) {
 					log.warn "Automatic update failure: ${e}"
 					if (notifyOnFailure) {
-						if (!notifySpecificPackages || result == null)
+						if (!notifySpecificPackages || result == null) {
 							notifyUpdateFailureDevices*.deviceNotification(buildNotification("One or more packages failed to automatically update. Check the logs for more information"))
-						app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
+						}
 					}
 				}
 				if (notifySpecificPackages && result != null) {
@@ -3487,8 +3528,6 @@ def checkForUpdates() {
 				}
 			}
 		}
-		else
-			app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
 	}
 }
 
@@ -3536,6 +3575,7 @@ def clearStateSettings(clearProgress) {
 	state.remove("action")
 	state.remove("appsToUninstall")
 	state.remove("driversToUninstall")
+	state.remove("matchUpSelectionOptions")
 	state.remove("needsUpdate")
 	state.remove("packagesWithMatches")
 	state.remove("packageToInstall")
@@ -4124,6 +4164,30 @@ def uninstallApp(id) {
 }
 
 def enableOAuth(id) {
+	try {
+		def params = [
+			uri: getBaseUrl(),
+			path: "/app/updateOAuth",
+			headers: [
+				"Cookie": state.cookie
+			],
+			query: [
+				id: id,
+				oauthEnabled: true
+			],
+			timeout: 300,
+			ignoreSSLIssues: true
+		]
+		def result = false
+		httpGet(params) { resp ->
+			result = resp.data?.success == true || resp.data?.success?.toString() == "true"
+		}
+		if (result)
+			return true
+	}
+	catch (e) {
+		log.warn "Unable to use the OAuth endpoint for app ${id}; trying the legacy editor endpoint: ${e}"
+	}
 	def params = [
 		uri: getBaseUrl(),
 		path: "/app/edit/update",
@@ -4147,6 +4211,22 @@ def enableOAuth(id) {
 		result = true
 	}
 	return result
+}
+
+def enableOAuthBeforeUpgrade(app, appList, installedManifest) {
+	if (!app.oauth)
+		return true
+	try {
+		def installedApp = appList?.find { it.id?.toString() == app.heID?.toString() }
+		def oauthEnabled = installedApp?.containsKey("oauth") ? installedApp.oauth : getAppById(installedManifest, app.id)?.oauth
+		if (oauthEnabled)
+			return true
+		return enableOAuth(app.heID)
+	}
+	catch (e) {
+		log.error "Error enabling OAuth for app ${app.name}: ${e}"
+		return false
+	}
 }
 
 def getAppSource(id) {
@@ -4958,7 +5038,9 @@ def downloadFileManagerFiles(manifest) {
 
 		fileContents = isBinary  ? downloadFileBinary(location) : downloadFile(location)
 
-		if (!isBinary && fileContents == null) {  return [sucess:false, name: location] }
+		if (fileContents == null) {
+			return [success:false, name: location]
+		}
 
 		files[location] = fileContents
 	}
@@ -5014,16 +5096,15 @@ def getItemVersion(item) {
 }
 
 def deleteCustomRepository(customRepositoryIdx) {
-	def i = 0
-	for (key in state.customRepositories.keySet()) {
-		if (i == customRepositoryIdx) {
-			state.customRepositories.remove(key)
-			state.repositoryListingJSON.repositories.remove(key)
-			installedRepositories.removeAll { it -> it == key}
-			app.updateSetting("installedRepositories", installedRepositories as List)
-			return
-		}
+	def customRepositoryLocations = state.customRepositories?.keySet()?.toList() ?: []
+	if (customRepositoryIdx < 0 || customRepositoryIdx >= customRepositoryLocations.size()) {
+		return
 	}
+	def customRepositoryLocation = customRepositoryLocations[customRepositoryIdx]
+	state.customRepositories.remove(customRepositoryLocation)
+	state.repositoryListingJSON.repositories.removeAll { it.location == customRepositoryLocation }
+	installedRepositories.removeAll { it == customRepositoryLocation }
+	app.updateSetting("installedRepositories", installedRepositories as List)
 }
 
 def logDebug(msg) {
@@ -5292,7 +5373,7 @@ def getAppList() {
 
 		try {
 			httpGet(params) { resp ->
-				resp.data.each {result += [id:it.id.toString(), title:it.name, namespace:it.namespace, usedBy:it.usedBy]} 
+				resp.data.each {result += [id:it.id.toString(), title:it.name, namespace:it.namespace, oauth:it.oauth, usedBy:it.usedBy]} 
 			}				
 
 		} catch (e) {
