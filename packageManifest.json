@@ -2,9 +2,9 @@
 	"packageName": "Hubitat Package Manager",
 	"minimumHEVersion": "2.2.1",
 	"author": "Dominick Meglio",
-	"version": "1.9.16",
+	"version": "1.9.17",
 	"dateReleased": "2026/10/20",
-	"releaseNotes": "v1.9.16   Use the platform updateSelfFromUrl method on Hubitat Platform v2.5.3.103 and newer so HPM source replacement is deferred until the self-update invocation exits.\n             Retain the asynchronous editor fallback for older platforms and recover missing manifest handoff state during the transition from v1.9.15.\nv1.9.15   Correct automatic-update failure notifications so the generic message is sent\n             when per-package notifications are disabled, without duplicating it when\n             individual package failures are available.\nv1.9.14   Process HPM self-updates last in a separate asynchronous invocation, preventing\n             old compiled code from continuing after HPM replaces and recompiles itself.\n             Commit the HPM manifest and version only after the editor callback confirms success.\n             Remove the premature HPM-upgraded log and version event from the download phase.",
+	"releaseNotes": "v1.9.17   Clarify the download summary when HPM is deferred to its separate self-update.\n          Avoid editor login when HPM is the only update.\n          Correct custom-repository navigation/removal, file-manager download failures, update labels and notification state, and several user-facing spelling errors.\n          Add Select All to Match Up results./n          Preserve OAuth state during app upgrades without re-reading large source, and always clear Repair progress.\nv1.9.16   Use the platform updateSelfFromUrl method on Hubitat Platform v2.5.3.103 and newer so HPM source replacement is deferred until the self-update invocation exits.\n             Retain the asynchronous editor fallback for older platforms and recover missing manifest handoff state during the transition from v1.9.15.",
 	"documentationLink": "https://hubitatpackagemanager.hubitatcommunity.com/",
 	"communityLink": "https://community.hubitat.com/t/release-hubitat-package-manager-hubitatcommunity/94471",
 	"apps" : [
