@@ -1,14 +1,21 @@
 /**
  *
- *  Hubitat Package Manager v1.9.17
+ *  Hubitat Package Manager v1.9.18
  *
  *  Copyright 2020 Dominick Meglio
  *
- *    If you find this useful, donations are always appreciated 
+ *    If you find this useful, donations are always appreciated
  *    https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=7LBRPJRLJSDDN&source=url
  *
  *
  *
+ *    csteele v1.9.18   Normalize control-flow braces, layout, and indentation for maintainability.
+ *                         Return upgradeApp() to the app installation methods now that HPM self-updates use an isolated pathway.
+ *                         Skip apps and drivers removed from a new manifest when carrying forward installed IDs.
+ *                         Preserve explicit app and driver versions when a manifest adds a package version.
+ *                         Back up app source correctly before removing an optional app through Modify.
+ *                         Fix beta bookkeeping after installing an optional bundle.
+ *                         Honor the stable ZIP on forced bundle updates and exclude bundle-only packages from Repair.
  *    csteele v1.9.17   Clarify the download summary when HPM is deferred to its separate self-update.
  *                         Avoid editor login when HPM is the only update.
  *                         Correct custom-repository navigation/removal, file-manager download failures, update labels and
@@ -43,7 +50,7 @@
  *    mavrrick 1.9.10   Enhanced file processing to allow for a binary file download when new tag is specified and 'binary' is used.
  *    csteele  v1.9.9   UpgradeApp() moved to the Top to remediate HPM crashing during Upgrade of itself due to the methods moving post-upgrade.
  *                         Replaced "Fast Search" algorithm to also use fuzzy, thus eliminating the need for two choices. Delete Azure query.
- *                         Created an external Fast-Track Match Up tool. Default on but Optional. 
+ *                         Created an external Fast-Track Match Up tool. Default on but Optional.
  *    mavrrick v1.9.8   Fix issue with "shouldInstallBeta" and "getItemDownloadLocation" methods
  *                         Added ability to install items with beta turned on. Update needed values accordingly
  *                         Updated Release Notes for install to display proper release info based on selection of Beta flag during install
@@ -52,23 +59,23 @@
  *    mavrrick v1.9.6	Update to allow separate release notes for Stable and Beta Release
  *				   Updated ability to list installed bundle files from View Apps and Driver Page
  *                         Make Bundles upgradeable on their own
- *    csteele v1.9.5    Take advantage of v2.3.4 deleteHubFile() 
- *    csteele v1.9.4    Take advantage of v2.3.4 uploadHubFile() 
+ *    csteele v1.9.5    Take advantage of v2.3.4 deleteHubFile()
+ *    csteele v1.9.4    Take advantage of v2.3.4 uploadHubFile()
  *    csteele v1.9.3    improved displayHeader to include the Main Menu Option selected
  *                         refactored delete app to use new endpoint
  *    csteele v1.9.2    added 'Connection': 'keep-alive' to install/uninstall Apps, Drivers and Bundles
- *                         extended timeout to 7 min (420 seconds) 
- *                         Take advantage of v2.3.8 Bundle install/uninstall 
+ *                         extended timeout to 7 min (420 seconds)
+ *                         Take advantage of v2.3.8 Bundle install/uninstall
  *    csteele v1.9.1    updatePackage() ignores blank app or driver definitions
- *                         Take advantage of endpoints in v2.3.7 for app and driver uninstall 
- *                         take advantage of endpoint for driver code list in v2.3.6 
+ *                         Take advantage of endpoints in v2.3.7 for app and driver uninstall
+ *                         take advantage of endpoint for driver code list in v2.3.6
  *                         clarify "failed download" error message with App or Driver hint
  *                         change updateTime to be NOT the 00 second
  *                         extended installBundle() timeout to 5 min (300 seconds)
  *    csteele v1.9.0    Install 'location:' can't be empty.
- *                         add color to download icon 
- *                         take advantage of endpoint for app code list in v2.3.6 
- *    csteele v1.8.11    merge of: Add support for hub SSL (HTTPS) from kevdliu PR 
+ *                         add color to download icon
+ *                         take advantage of endpoint for app code list in v2.3.6
+ *    csteele v1.8.11    merge of: Add support for hub SSL (HTTPS) from kevdliu PR
  *    csteele v1.8.10    correct File where contents are HTML [installFile() & uninstallFile()]
  *                         fix for default installBundle()  (tomw)
  *    csteele v1.8.9     allow required: true as string also
@@ -90,7 +97,7 @@
  *                         added feature to identify Azure search vs sql search
  */
 
-	public static String version()      {  return "v1.9.17"  }
+	public static String version()      {  return "v1.9.18"  }
 	def getThisCopyright(){"&copy; 2020 Dominick Meglio"}
 
 definition(
@@ -178,63 +185,6 @@ import java.util.regex.Matcher
 @Field static List iconTags = ["ZWave", "Zigbee", "Cloud", "LAN", "Matter"]
 @Field static String srchSrcTxt = ""
 
-// method moved to the Top to possibly remediate HPM crashing during Upgrade of itself.
-def upgradeApp(id,appCode) {
-	return withHttpRetry("Error upgrading app", 2, 1000) {
-		def originalVersion = getAppVersion(id)
-		def originalLastModified
-		def metadataParams = [
-			uri: getBaseUrl(),
-			path: "/hub2/userAppTypes",
-			headers: [
-				"Cookie": state.cookie
-			],
-			timeout: 30,
-			ignoreSSLIssues: true
-		]
-		httpGet(metadataParams) { resp ->
-			originalLastModified = resp.data?.find { it.id?.toString() == id?.toString() }?.lastModified?.toString()
-		}
-		if (!originalLastModified)
-			throw new IllegalStateException("Error retrieving app editor metadata for ${id}: response did not contain lastModified")
-		def params = [
-			uri: getBaseUrl(),
-			path: "/app/ajax/update",
-			requestContentType: "application/x-www-form-urlencoded",
-			headers: [
-				"Connection": 'keep-alive',
-				"Cookie": state.cookie
-			],
-			body: [
-				id: id,
-				version: originalVersion,
-				source: appCode
-			],
-			timeout: 420,
-			ignoreSSLIssues: true
-		]
-		def result = false
-		try {
-			httpPost(params) { resp ->
-				result = resp.data.status == "success"
-				if (!result) {
-					try { log.error "Error upgrading app ${id}: server responded with non-success status, full response: ${resp.data}" } catch (ignored) {}
-					recordLastUpgradeError("Error upgrading app ${id}: non-success status, full response: ${resp.data}")
-				}
-			}
-		}
-		catch (e) {
-			def timeoutCause = e
-			while (timeoutCause != null && !(timeoutCause instanceof java.net.SocketTimeoutException))
-				timeoutCause = timeoutCause.cause
-			if (!(timeoutCause instanceof java.net.SocketTimeoutException) || !timeoutCause.message?.toLowerCase()?.contains("read timed out"))
-				throw e
-			return waitForAppVersionChange(id, originalVersion, originalLastModified)
-		}
-		result
-	}
-}
-
 // HPM must update itself from a separate invocation. On platform 2.5.3.103 and newer,
 // updateSelfFromUrl defers the source swap until this invocation exits. Older platforms
 // retain the asynchronous editor fallback.
@@ -258,11 +208,13 @@ def performHpmSelfUpdate() {
 				manifest = betaManifest
 				manifest.beta = true
 			}
-			else
+			else {
 				manifest.beta = false
+			}
 		}
-		else
+		else {
 			manifest.beta = false
+		}
 
 		def installedManifest = state.manifests[pending.packageLocation]
 		def installedHpmApp = installedManifest?.apps?.find { it.heID != null }
@@ -379,27 +331,32 @@ def hpmSelfUpdateComplete(resp, data) {
 // editor endpoint. Recover from the known state handoff race during that final transition.
 def recoverHpmSelfUpdateState(pending) {
 	def packageLocation = pending?.packageLocation ?: state.repositoryListingJSON?.hpm?.location
-	if (!packageLocation)
+	if (!packageLocation) {
 		return null
+	}
 
 	def manifest = getJSONFile(packageLocation)
-	if (manifest == null)
+	if (manifest == null) {
 		return null
+	}
 	if (shouldInstallBeta(manifest)) {
 		def betaManifest = getJSONFile(getItemDownloadLocation(manifest))
 		if (betaManifest != null) {
 			manifest = betaManifest
 			manifest.beta = true
 		}
-		else
+		else {
 			manifest.beta = false
+		}
 	}
-	else
+	else {
 		manifest.beta = false
+	}
 
 	def installedManifest = state.manifests[packageLocation]
-	if (installedManifest != null)
+	if (installedManifest != null) {
 		copyInstalledItemsToNewManifest(installedManifest, manifest)
+	}
 	return (pending ?: [:]) + [packageLocation: packageLocation, manifest: manifest]
 }
 
@@ -420,8 +377,9 @@ def finishHpmSelfUpdateSuccess(pending, confirmationMessage) {
 			notifyUpdateSuccessDevices*.deviceNotification(buildNotification(notificationText))
 		}
 	}
-	else
+	else {
 		atomicState.backgroundActionInProgress = false
+	}
 }
 
 def finishHpmSelfUpdateFailure(message) {
@@ -431,8 +389,9 @@ def finishHpmSelfUpdateFailure(message) {
 	atomicState.remove("pendingHpmSelfUpdate")
 	state.remove("pendingHpmSelfUpdate")
 	if (pending?.runInBackground == true) {
-		if (notifyOnFailure)
+		if (notifyOnFailure) {
 			notifyUpdateFailureDevices*.deviceNotification(buildNotification("Hubitat Package Manager failed to update. Check the logs for more information"))
+		}
 		app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
 	}
 	else {
@@ -452,10 +411,12 @@ def updated() {
 
 def initialize() {
 	def timeOfDayForUpdateChecks
-	if (updateCheckTime == null)
+	if (updateCheckTime == null) {
 		timeOfDayForUpdateChecks = timeToday("00:00")
-	else
+	}
+	else {
 		timeOfDayForUpdateChecks = timeToday(updateCheckTime, location.timeZone)
+	}
 	schedule("13 ${timeOfDayForUpdateChecks.minutes} ${timeOfDayForUpdateChecks.hours} ? * *", checkForUpdates)
 
 	performMigrations()
@@ -504,15 +465,18 @@ def prefOptions() {
 		}
 		else {
 			installedRepositories << customRepo
-			if (state.customRepositories == null)
+			if (state.customRepositories == null) {
 				state.customRepositories = [:]
-			if (state.customRepositories[customRepo] == null)
+			}
+			if (state.customRepositories[customRepo] == null) {
 				state.customRepositories << ["${customRepo}":repoListing.author]
+			}
 		}
 	}
 
-	if (state.firstRun == true)
+	if (state.firstRun == true) {
 		return prefPkgMatchUp()
+	}
 	else {
 		clearStateSettings(true)
 		initialize()
@@ -558,13 +522,11 @@ def prefOptions() {
 }
 
 def prefSettings(params) {
-	if (state.UnMatch)
-		return prefPkgUnMatch()
+	if (state.UnMatch) { return prefPkgUnMatch() }
 
 	def showSettingsForSecurityEnablement = false
 	state.newRepoMessage = ""
-	if (state.manifests == null)
-		state.manifests = [:]
+	if (state.manifests == null) { state.manifests = [:] }
 	def pkgsToList = getInstalledPackages(false)
 	performMigrations()
 	if (updateRepositoryListing()?.size() > 0) {
@@ -576,12 +538,14 @@ def prefSettings(params) {
 	}
 
 	installHPMManifest()
-	if (app.getInstallationState() == "COMPLETE" && params?.force != true && !showSettingsForSecurityEnablement)
+	if (app.getInstallationState() == "COMPLETE" && params?.force != true && !showSettingsForSecurityEnablement) {
 		return prefOptions()
+	}
 	else {
 		def showInstall = app.getInstallationState() == "INCOMPLETE"
-		if (showInstall)
+		if (showInstall) {
 			state.firstRun = true
+		}
 		return dynamicPage(name: "prefSettings", title: "", nextPage: "prefOptions", install: showInstall, uninstall: false) {
 			displayHeader(' Settings')
 
@@ -599,8 +563,9 @@ def prefSettings(params) {
 				paragraph "If you have SSL (HTTPS) enabled on your hub, you must enable the option below. If you're not sure, leave the option disabled."
 				input "sslEnabled", "bool", title: "SSL (HTTPS) Enabled", submitOnChange: true
 
-				if (showInstall)
+				if (showInstall) {
 					paragraph "Please click Done and restart the app to continue."
+				}
 			}
 			if (!state.firstRun) {
 				section ("<b>General</b>") {
@@ -616,8 +581,9 @@ def prefSettings(params) {
 					input "updateCheckTime", "time", title: "Specify what time update checking should be performed", defaultValue: "00:00", required: true
 
 					input "notifyUpdatesAvailable", "bool", title: "Notify me when updates are available", submitOnChange: true
-					if (notifyUpdatesAvailable)
+					if (notifyUpdatesAvailable) {
 						input "notifyDevices", "capability.notification", title: "Devices to notify", required: true, multiple: true
+					}
 
 					input "autoUpdateMode", "enum", title: "Install updates automatically when", options: ["Always":"Always", "Never":"Never", "Include":"Only those I list", "Exclude":"All packages except the ones I list"], submitOnChange: true
 					if (autoUpdateMode != "Never") {
@@ -631,23 +597,28 @@ def prefSettings(params) {
 						}
 
 						input "notifyOnSuccess", "bool", title: "Notify me if automatic updates are successful", submitOnChange: true
-						if (notifyOnSuccess)
+						if (notifyOnSuccess) {
 							input "notifyUpdateSuccessDevices", "capability.notification", title: "Devices to notify", required: true, multiple: true
+						}
 						input "notifyOnFailure", "bool", title: "Notify me if automatic updates are unsuccessful", submitOnChange: true
-						if (notifyOnFailure)
+						if (notifyOnFailure) {
 							input "notifyUpdateFailureDevices", "capability.notification", title: "Devices to notify", required: true, multiple: true
+						}
 					}
 
-					if (notifyUpdatesAvailable || notifyOnSuccess || notifyOnFailure)
+					if (notifyUpdatesAvailable || notifyOnSuccess || notifyOnFailure) {
 						input "notifyIncludeHubName", "bool", title: "Include hub name in notifications", defaultValue: false
-					if (notifyOnSuccess || notifyOnFailure)
+					}
+					if (notifyOnSuccess || notifyOnFailure) {
 						input "notifySpecificPackages", "bool", title: "Send notifications for each specific package", defaultValue: false
+					}
 					paragraph "<hr>"
 				}
 				def reposToShow = [:]
 				state.repositoryListingJSON.repositories.each { r -> reposToShow << ["${r.location}":r.name] }
-				if (state.customRepositories != null)
+				if (state.customRepositories != null) {
 					state.customRepositories.each { r -> reposToShow << ["${r.key}":r.value] }
+				}
 				reposToShow = reposToShow.sort { r -> r.value }
 				section ("<b>Repositories</b>") {
 					input "installedRepositories", "enum", title: "Available repositories", options: reposToShow, multiple: true, required: true
@@ -661,10 +632,12 @@ def prefSettings(params) {
 						}
 					}
 
-					if (!state.customRepo)
+					if (!state.customRepo) {
 						input "btnAddRepo", "button", title: "Add a Custom Repository", submitOnChange: false
-					if (state.customRepo)
+					}
+					if (state.customRepo) {
 						input "customRepo", "text", title: "Enter the URL of the repository's directory listing file", required: true
+					}
 					paragraph "<hr>"
 				}
 				section ("<b>Un-Match a Package</b>") {
@@ -678,8 +651,7 @@ def prefSettings(params) {
 
 // Install a package pathway
 def prefPkgInstall() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgInstall"
 	app.updateSetting("installBeta", false)
 
@@ -701,8 +673,7 @@ def prefPkgInstall() {
 }
 
 def prefInstallRepositorySearch() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	state.remove("back")
 	logDebug "prefInstallRepositorySearch"
 	installMode = "search"
@@ -718,10 +689,8 @@ def prefInstallRepositorySearch() {
 }
 
 def prefInstallRepositorySearchResults() {
-	if (state.mainMenu)
-		return prefOptions()
-	if (state.back)
-		return prefInstallRepositorySearch()
+	if (state.mainMenu) { return prefOptions() }
+	if (state.back) { return prefInstallRepositorySearch() }
 	logDebug "prefInstallRepositorySearchResults"
 	installMode = "search"
 
@@ -769,8 +738,9 @@ def prefInstallRepositorySearchResults() {
 						i++
 					}
 				}
-				else
+				else {
 					paragraph "No matching packages were found. Click Back to return to the search screen."
+				}
 			}
 			section {
 				paragraph "<hr>"
@@ -783,8 +753,7 @@ def prefInstallRepositorySearchResults() {
 }
 
 def prefPkgInstallUrl() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgInstallUrl"
 	installMode = "url"
 
@@ -832,18 +801,22 @@ def renderTags(pkgList) {
 	for (pkg in pkgList) {
 
 		if (state.categoriesAndTags.categories.contains(pkg.category)) {
-			if (!tags.contains(pkg.category))
+			if (!tags.contains(pkg.category)) {
 				tags << pkg.category
+			}
 		}
-		else
+		else {
 			if (pkg.category?.trim()) { log.warn "Invalid category found: ${pkg.category} for ${pkg.location}" }
-			for (tag in pkg.tags) {
-				if (state.categoriesAndTags.tags.contains(tag)) {
-					if (!tags.contains(tag))
-						tags << tag
+		}
+		for (tag in pkg.tags) {
+			if (state.categoriesAndTags.tags.contains(tag)) {
+				if (!tags.contains(tag)) {
+					tags << tag
 				}
-			else
+			}
+			else {
 				if (tag?.trim()) { log.warn "Invalid tag found: ${tag} for ${pkg.location}" }
+			}
 		}
 	}
 	tags = tags.sort()
@@ -855,8 +828,7 @@ def renderSortBy() {
 }
 
 def prefInstallChoices(params) {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefInstallChoices"
 
 	return dynamicPage(name: "prefInstallChoices", title: "", nextPage: "prefInstallVerify", install: false, uninstall: false) {
@@ -867,7 +839,7 @@ def prefInstallChoices(params) {
 			if (installMode == "repository" && params == null) {
 				//input "pkgCategory", "enum", title: "Choose a category", options: categories, required: true, submitOnChange: true
 				renderTags(allPackages)
-				if(pkgTags) {
+				if (pkgTags) {
 					renderSortBy()
 
 					def matchingPackages = []
@@ -880,10 +852,12 @@ def prefInstallChoices(params) {
 						}
 					}
 					def sortedMatchingPackages
-					if (pkgSortBy == "Name")
-						 sortedMatchingPackages = matchingPackages.sort { x -> x.name }
-					else
+					if (pkgSortBy == "Name") {
+						sortedMatchingPackages = matchingPackages.sort { x -> x.name }
+					}
+					else {
 						sortedMatchingPackages = matchingPackages.sort { y -> y.author }
+					}
 
 					if (sortedMatchingPackages.size() > 0) {
 						def i = 0
@@ -892,9 +866,10 @@ def prefInstallChoices(params) {
 							i++
 						}
 					}
-					else
+					else {
 						paragraph "No matching packages were found. Please choose a different category."
 					}
+				}
 			}
 		}
 
@@ -903,9 +878,8 @@ def prefInstallChoices(params) {
 			app.updateSetting("pkgInstall", params.location)
 			state.payPalUrl = params.payPalUrl
 		}
-		if(pkgInstall) {
-			if (state.manifests == null)
-			state.manifests = [:]
+		if (pkgInstall) {
+			if (state.manifests == null) { state.manifests = [:] }
 			def manifest = getJSONFile(pkgInstall)
 
 			if (manifest == null) {
@@ -923,20 +897,26 @@ def prefInstallChoices(params) {
 				def drivers = getOptionalDriversFromManifest(manifest)
 				def bundles = getOptionalBundlesFromManifest(manifest)
 				def title = "Choose the components to install"
-				if (apps.size() == 0 && drivers.size() == 0)
-				title = "Ready to install"
+				if (apps.size() == 0 && drivers.size() == 0) {
+					title = "Ready to install"
+				}
 
 				section("${title}") {
-					if (apps.size() > 0 || drivers.size() > 0 || bundles.size() > 0)
-					paragraph "You are about to install <b>${manifest.packageName}</b>. This package includes some optional components. Please choose which ones you would like to include below. Click Next when you are ready."
-					else
+					if (apps.size() > 0 || drivers.size() > 0 || bundles.size() > 0) {
+						paragraph "You are about to install <b>${manifest.packageName}</b>. This package includes some optional components. Please choose which ones you would like to include below. Click Next when you are ready."
+					}
+					else {
 						paragraph "You are about to install <b>${manifest.packageName}</b>. Click next when you are ready."
-					if (apps.size() > 0)
-					input "appsToInstall", "enum", title: "Select the apps to install", options: apps, hideWhenEmpty: true, multiple: true
-					if (drivers.size() > 0)
-					input "driversToInstall", "enum", title: "Select the drivers to install", options: drivers, hideWhenEmpty: true, multiple: true
-					if (bundles.size() > 0)
-					input "bundlesToInstall", "enum", title: "Select the bundles to install", options: bundles, hideWhenEmpty: true, multiple: true
+					}
+					if (apps.size() > 0) {
+						input "appsToInstall", "enum", title: "Select the apps to install", options: apps, hideWhenEmpty: true, multiple: true
+					}
+					if (drivers.size() > 0) {
+						input "driversToInstall", "enum", title: "Select the drivers to install", options: drivers, hideWhenEmpty: true, multiple: true
+					}
+					if (bundles.size() > 0) {
+						input "bundlesToInstall", "enum", title: "Select the bundles to install", options: bundles, hideWhenEmpty: true, multiple: true
+					}
 				}
 			}
 			section {
@@ -988,8 +968,9 @@ def performRepositoryRefreshComplete(results, data) {
 			]
 
 			allPackages << pkgDetails
-			if (!categories.contains(pkgDetails.category))
+			if (!categories.contains(pkgDetails.category)) {
 				categories << pkgDetails.category
+			}
 		}
 	}
 
@@ -1000,11 +981,10 @@ def performRepositoryRefreshComplete(results, data) {
 }
 
 def prefInstallVerify() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefInstallVerify"
 
-	if(!pkgInstall) return buildErrorPage("no package selected", "whats up?")	// pr #114
+	if (!pkgInstall) { return buildErrorPage("no package selected", "whats up?") }	// pr #114
 	atomicState.backgroundActionInProgress = null
 	statusMessage = ""
 	errorOccurred = null
@@ -1019,13 +999,13 @@ def prefInstallVerify() {
 
 			def pkgToInstall = "<ul>"
 			def notes = (manifest.betaReleaseNotes && installBeta) ? manifest.betaReleaseNotes : manifest.releaseNotes
-       		if (notes) {
-					pkgToInstall += "<li>${manifest.packageName}"
-					pkgToInstall += "<br>"
-					pkgToInstall += "<textarea rows=6 class='mdl-textfield' readonly='true'>$notes</textarea>"
-					pkgToInstall += "</li>"
-					pkgToInstall += "</ul>"
-       		}
+			if (notes) {
+				pkgToInstall += "<li>${manifest.packageName}"
+				pkgToInstall += "<br>"
+				pkgToInstall += "<textarea rows=6 class='mdl-textfield' readonly='true'>$notes</textarea>"
+				pkgToInstall += "</li>"
+				pkgToInstall += "</ul>"
+			}
 
 			if (manifest.licenseFile) {
 				def license = downloadFile(manifest.licenseFile)
@@ -1039,8 +1019,9 @@ def prefInstallVerify() {
 			}
 
 			def primaryApp = manifest?.apps?.find { item -> item.primary == true }
-			if (primaryApp)
+			if (primaryApp) {
 				input "launchInstaller", "bool", defaultValue: true, title: "Configure the installed package after installation completes."
+			}
 
 		}
 		section {
@@ -1051,8 +1032,7 @@ def prefInstallVerify() {
 }
 
 def prefInstall() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	if (errorOccurred == true) {
 		return buildErrorPage(errorTitle, errorMessage)
 	}
@@ -1085,18 +1065,19 @@ def prefInstall() {
 }
 
 def performInstallation() {
-	if (!login())
+	if (!login()) {
 		return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", false)
+	}
 
 	def manifest = getJSONFile(pkgInstall)
-	if (installBeta){
+	if (installBeta) {
 		if (!includeBetas) {
 			app.updateSetting("includeBetas", true)
 		}
 		if (!pkgBetaOn) {
 			List tmp = [manifest.packageName]
 			app.updateSetting("pkgBetaOn", tmp as List)
-		} 
+		}
 		else {
 			curretSetting = app.getSetting("pkgBetaOn")
 			log.warn "curretSetting is set to ${curretSetting}"
@@ -1109,8 +1090,9 @@ def performInstallation() {
 		manifest = getJSONFile(getItemDownloadLocation(manifest))
 		manifest.beta = true
 	}
-	else
+	else {
 		manifest.beta = false
+	}
 
 	state.manifests[pkgInstall] = manifest
 	state.manifests[pkgInstall].payPalUrl = state.payPalUrl
@@ -1123,10 +1105,12 @@ def performInstallation() {
 	def fileManagerFiles = [:]
 	def bundleFiles = [:]
 	def fileMgrResults = downloadFileManagerFiles(manifest)
-	if (fileMgrResults.success)
+	if (fileMgrResults.success) {
 		fileManagerFiles = fileMgrResults.files
-	else
+	}
+	else {
 		return triggerError("Failed download of file", "An error occurred downloading ${fileMgrResults.name}", false)
+	}
 
 	def requiredApps = getRequiredAppsFromManifest(manifest)
 	def requiredDrivers = getRequiredDriversFromManifest(manifest)
@@ -1191,7 +1175,7 @@ def performInstallation() {
 			state.manifests.remove(pkgInstall)
 			return rollback("Failed to install bundle ${bundleToInstall.value.name} using ${location}. Please notify the package developer.", false)
 		}
-      	bundleToInstall.value.beta = shouldInstallBeta(bundleToInstall.value)
+		bundleToInstall.value.beta = shouldInstallBeta(bundleToInstall.value)
 	}
 
 	for (bundleToInstall in bundlesToInstall) {					// required = false (aka optional)
@@ -1204,8 +1188,8 @@ def performInstallation() {
 				state.manifests.remove(pkgInstall)
 				return rollback("Failed to install bundle ${matchedBundle.name} using ${location}. Please notify the package developer.", false)
 			}
+			matchedBundle.beta = shouldInstallBeta(matchedBundle)
 		}
-      	bundleToInstall.value.beta = shouldInstallBeta(bundleToInstall.value)
 	}
 
 	for (requiredApp in requiredApps) {							// required = true
@@ -1218,8 +1202,7 @@ def performInstallation() {
 		}
 		requiredApp.value.heID = id
 		requiredApp.value.beta = shouldInstallBeta(requiredApp.value)
-		if (requiredApp.value.oauth)
-			enableOAuth(requiredApp.value.heID)
+		if (requiredApp.value.oauth) { enableOAuth(requiredApp.value.heID) }
 	}
 
 	for (appToInstall in appsToInstall) {						// required = false (aka optional)
@@ -1234,8 +1217,7 @@ def performInstallation() {
 			}
 			matchedApp.heID = id
 			matchedApp.beta = shouldInstallBeta(matchedApp)
-			if (matchedApp.oauth)
-				enableOAuth(matchedApp.heID)
+			if (matchedApp.oauth) { enableOAuth(matchedApp.heID) }
 		}
 	}
 
@@ -1274,10 +1256,10 @@ def performInstallation() {
 
 		def fileInstaller = (txType == "binary") ? this.&installFileBinary : this.&installFile
 		if (!fileInstaller(fileToInstall.id, fileToInstall.name, fileContents)) {
-		    return rollback("Failed to install file ${location}. Please notify the package developer.", false)
+			return rollback("Failed to install file ${location}. Please notify the package developer.", false)
 		}
 		completedActions["fileInstalls"] << fileToInstall
-        }
+	}
 
 	atomicState.backgroundActionInProgress = false
 	app.updateSetting("installBeta", false)
@@ -1285,8 +1267,7 @@ def performInstallation() {
 
 // Modify a package pathway
 def prefPkgModify() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgModify"
 	def pkgsToList = getInstalledPackages(true)
 	return dynamicPage(name: "prefPkgModify", title: "", nextPage: "prefPkgModifyChoices", install: false, uninstall: false) {
@@ -1304,18 +1285,15 @@ def prefPkgModify() {
 }
 
 def prefPkgModifyChoices() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgModifyChoices"
 	def manifest = getInstalledManifest(pkgModify)
 
 	def optionalApps = getOptionalAppsFromManifest(manifest)
 	def optionalDrivers = getOptionalDriversFromManifest(manifest)
-	def optionalBundles = getOptionalBundlesFromManifest(manifest)
-	if (optionalApps?.size() > 0 || optionalDrivers?.size() > 0 || optionalBundles > 0) {
+	if (optionalApps || optionalDrivers) {
 		def installedOptionalApps = []
 		def installedOptionalDrivers = []
-		def installedOptionalBundles = []
 		for (optApp in optionalApps) {
 			if (isAppInstalled(manifest, optApp.key)) {
 				installedOptionalApps << optApp.key
@@ -1328,21 +1306,17 @@ def prefPkgModifyChoices() {
 			}
 		}
 
-		for (optBundle in optionalBundles) {
-			if (isBundleInstalled(manifest, optBundle.key)) {
-				installedOptionalBundles << optBundle.key
-			}
-		}
-
 		return dynamicPage(name: "prefPkgModifyChoices", title: "", nextPage: "prefVerifyPackageChanges", install: false, uninstall: false) {
 			displayHeader(' Modify')
 			section {
 				paragraph "<b>Modify a Package</b>"
 				paragraph "Items below that are checked are currently installed. Those that are not checked are currently <b>not</b> installed."
-				if (optionalApps.size() > 0)
+				if (optionalApps.size() > 0) {
 					input "appsToModify", "enum", title: "Select the apps to install/uninstall", options: optionalApps, hideWhenEmpty: true, multiple: true, defaultValue: installedOptionalApps
-				if (optionalDrivers.size() > 0)
+				}
+				if (optionalDrivers.size() > 0) {
 					input "driversToModify", "enum", title: "Select the drivers to install/uninstall", options: optionalDrivers, hideWhenEmpty: true, multiple: true, defaultValue: installedOptionalDrivers
+				}
 			}
 			section {
 				paragraph "<hr>"
@@ -1365,18 +1339,14 @@ def prefPkgModifyChoices() {
 }
 
 def prefVerifyPackageChanges() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefVerifyPackageChanges"
 	def appsToUninstallStr = "<ul>"
 	def appsToInstallStr = "<ul>"
 	def driversToUninstallStr = "<ul>"
 	def driversToInstallStr = "<ul>"
-	def bundlesToInstallStr = "<ul>"
-	def bundlesToUninstallStr = "<ul>"
 	appsToUninstallForModify = []
 	appsToInstallForModify = []
-	bundlesToInstallForModify = []
 	driversToUninstallForModify = []
 	driversToInstallForModify = []
 	def hasChanges = false
@@ -1418,14 +1388,6 @@ def prefVerifyPackageChanges() {
 		}
 	}
 	driversToUninstallStr += "</ul>"
-	for (optBundle in bundlesToModify) {
-		if (!isBundleInstalled(manifest,optBundle)) {
-			bundlesToInstallStr += "<li>${getBundleById(manifest,optBundle).name}</li>"
-			bundlesToInstallForModify << optBundle
-			hasChanges = true
-		}
-	}
-	bundlesToInstallStr += "</ul>"
 
 	if (hasChanges) {
 		return dynamicPage(name: "prefVerifyPackageChanges", title: "", nextPage: "prefMakePackageChanges", install: false, uninstall: false) {
@@ -1433,19 +1395,22 @@ def prefVerifyPackageChanges() {
 			section {
 				paragraph "<b>Modify a Package</b>"
 				paragraph "The following changes will be made. Click next when you are ready. This may take some time."
-				if (appsToUninstallStr != "<ul></ul>")
+				if (appsToUninstallStr != "<ul></ul>") {
 					paragraph "The following apps will be uninstalled: ${appsToUninstallStr}"
-				if (appsToInstallStr != "<ul></ul>")
+				}
+				if (appsToInstallStr != "<ul></ul>") {
 					paragraph "The following apps will be installed: ${appsToInstallStr}"
-				if (driversToUninstallStr != "<ul></ul>")
+				}
+				if (driversToUninstallStr != "<ul></ul>") {
 					paragraph "The following drivers will be uninstalled: ${driversToUninstallStr}"
-				if (driversToInstallStr != "<ul></ul>")
+				}
+				if (driversToInstallStr != "<ul></ul>") {
 					paragraph "The following drivers will be installed: ${driversToInstallStr}"
-				if (bundlesToInstallStr != "<ul></ul>")
-					paragraph "The following bundles will be installed: ${bundlesToInstallStr}"
+				}
 
-				if (driversToUninstallStr != "<ul></ul>" || appsToUninstallStr != "<ul></ul>")
+				if (driversToUninstallStr != "<ul></ul>" || appsToUninstallStr != "<ul></ul>") {
 					paragraph "Please be sure that the apps and drivers to be uninstalled are not in use before clicking Next."
+				}
 			}
 			section {
 				paragraph "<hr>"
@@ -1469,8 +1434,7 @@ def prefVerifyPackageChanges() {
 }
 
 def prefMakePackageChanges() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	if (errorOccurred == true) {
 		return buildErrorPage(errorTitle, errorMessage)
 	}
@@ -1496,13 +1460,13 @@ def prefMakePackageChanges() {
 }
 
 def performModify() {
-	if (!login())
+	if (!login()) {
 		return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", false)
+	}
 
 	// Download all files first to reduce the chances of a network error
 	def appFiles = [:]
 	def driverFiles = [:]
-	def bundleFiles = [:]
 	def manifest = getInstalledManifest(pkgModify)
 
 	for (appToInstall in appsToInstallForModify) {
@@ -1527,16 +1491,6 @@ def performModify() {
 	}
 
 	initializeRollbackState("modify")
-	for (bundleToInstall in bundlesToInstallForModify) {
-		def location = getItemDownloadLocation(bundleToInstall)
-		def bundleContents = bundleToInstall[location]
-		setBackgroundStatusMessage("Installing ${location}")
-		if (!installBundle(location)) {
-			return rollback("Failed to install bundle ${location}. Please notify the package developer.", false)
-		}
-		else
-			completedActions["bundleInstalls"] << bundleToInstall
-	}
 
 	for (appToInstall in appsToInstallForModify) {
 		def app = getAppById(manifest, appToInstall)
@@ -1546,22 +1500,23 @@ def performModify() {
 		if (id != null) {
 			app.heID = id
 			completedActions["appInstalls"] << id
-			if (app.oauth)
-				enableOAuth(app.heID)
+			if (app.oauth) { enableOAuth(app.heID) }
 		}
-		else
+		else {
 			return rollback("Failed to install app ${location}. Please notify the package developer.", false)
+		}
 	}
 	for (appToUninstall in appsToUninstallForModify) {
 		def app = getAppById(manifest, appToUninstall)
-		def sourceCode = getDriverSource(app.heID)
+		def sourceCode = getAppSource(app.heID)
 		setBackgroundStatusMessage("Uninstalling ${app.name}")
 		if (uninstallApp(app.heID)) {
 			completedActions["appUninstalls"] << [id:app.id,source:sourceCode]
 			app.heID = null
 		}
-		else
+		else {
 			return rollback("Failed to uninstall app ${app.name}, it may be in use. Please delete all instances of this app before uninstalling the package.", false)
+		}
 	}
 
 	for (driverToInstall in driversToInstallForModify) {
@@ -1572,8 +1527,9 @@ def performModify() {
 		if (id != null) {
 			driver.heID = id
 		}
-		else
+		else {
 			return rollback("Failed to install driver ${location}. Please notify the package developer.", false)
+		}
 
 	}
 	for (driverToUninstall in driversToUninstallForModify) {
@@ -1584,17 +1540,8 @@ def performModify() {
 			completedActions["driverUninstalls"] << [id:driver.id,source:sourceCode]
 			driver.heID = null
 		}
-		else
-			return rollback("Failed to uninstall driver ${driver.name}. Please delete all instances of this device before uninstalling the package.", false)
-	}
-
-	for (bundleToUninstall in bundlesToInstallForModify) {
-		setBackgroundStatusMessage("Uninstalling ${bundleToUninstall.name}")
-		if (uninstallBundle(bundleToUninstall.name)) {
-			completedActions["bundleUninstalls"] << bundle
-		}
 		else {
-			return rollback("Failed to uninstall bundle ${bundleToUninstall.name}.", false)
+			return rollback("Failed to uninstall driver ${driver.name}. Please delete all instances of this device before uninstalling the package.", false)
 		}
 	}
 
@@ -1605,15 +1552,22 @@ def performModify() {
 
 // Repair a package pathway
 def prefPkgRepair() {
-	if (state.mainMenu)
-		return prefOptions()
-	logDebug "prefPkgModify"
-	def pkgsToList = getInstalledPackages(false)
+	if (state.mainMenu) { return prefOptions() }
+	logDebug "prefPkgRepair"
+	def pkgsToList = getInstalledPackages(false).findAll { pkgId, _ ->
+		hasRepairableItems(state.manifests[pkgId])
+	}
 	return dynamicPage(name: "prefPkgRepair", title: "", nextPage: "prefPkgRepairExecute", install: false, uninstall: false) {
 		displayHeader(' Repair')
 		section {
 			paragraph "<b>Repair a Package</b>"
-			input "pkgRepair", "enum", title: "Choose the package to repair", options: pkgsToList, required: true
+			if (pkgsToList) {
+				input "pkgRepair", "enum", title: "Choose the package to repair", options: pkgsToList, required: true
+			}
+			else {
+				showHideNextButton(false)
+				paragraph "No installed packages have individually listed apps, drivers, or files to repair."
+			}
 		}
 		section {
 			paragraph "<hr>"
@@ -1623,21 +1577,22 @@ def prefPkgRepair() {
 }
 
 def prefPkgRepairExecute() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	if (errorOccurred == true) {
 		return buildErrorPage(errorTitle, errorMessage)
 	}
 	if (atomicState.backgroundActionInProgress == null) {
 		logDebug "Executing repair"
 		atomicState.backgroundActionInProgress = true
-		if (pkgRepair == state.repositoryListingJSON.hpm.location)
+		if (pkgRepair == state.repositoryListingJSON.hpm.location) {
 			atomicState.hpmUpgraded = true
-		else
+		}
+		else {
 			atomicState.hpmUpgraded = false
+		}
 		runInMillis(1,performRepair)
 	}
-	atomicState.refreshIntervalValue = atomicState.refreshIntervalValue ? 2 : 11 	// first time refresh in 7, after refresh in 2 seconds
+	atomicState.refreshIntervalValue = atomicState.refreshIntervalValue ? 2 : 11	// first time refresh in 7, after refresh in 2 seconds
 	if (atomicState.backgroundActionInProgress != false) {
 		return dynamicPage(name: "prefPkgRepairExecute", title: "", nextPage: "prefPkgRepairExecute", install: false, uninstall: false, refreshInterval: atomicState.refreshIntervalValue) {
 			displayHeader(' Repair')
@@ -1660,10 +1615,18 @@ def prefPkgRepairExecute() {
 	}
 }
 
+def hasRepairableItems(manifest) {
+	return manifest?.apps || manifest?.drivers || manifest?.files
+}
+
 def performRepair() {
-	try {
-	if (!login())
+	def installedManifest = state.manifests[pkgRepair]
+	if (!hasRepairableItems(installedManifest)) {
+		return triggerError("Package Cannot Be Repaired", "Repair requires individually listed apps, drivers, or files.", false)
+	}
+	if (!login()) {
 		return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", runInBackground)
+	}
 
 	def installedApps = getAppList()
 	def installedDrivers = getDriverList()
@@ -1672,17 +1635,20 @@ def performRepair() {
 	def appFiles = [:]
 	def driverFiles = [:]
 	def fileManagerFiles = [:]
-	def bundleFiles = [:]
 
-	def installedManifest = state.manifests[pkgRepair]
 	def manifest = getJSONFile(pkgRepair)
+	if (manifest && !hasRepairableItems(manifest)) {
+		return triggerError("Package Cannot Be Repaired", "The current package manifest has no individually listed apps, drivers, or files to repair.", false)
+	}
 
 	if (manifest) {
 		def fileMgrResults = downloadFileManagerFiles(manifest)
-		if (fileMgrResults.success)
+		if (fileMgrResults.success) {
 			fileManagerFiles = fileMgrResults.files
-		else
+		}
+		else {
 			return triggerError("Failed download of file", "An error occurred downloading ${fileMgrResults.name}", false)
+		}
 		for (app in manifest.apps) {
 			def appHeID = getAppById(installedManifest,app.id)?.heID
 			if (isAppInstalled(installedManifest,app.id) && installedApps.find { it -> it.id == appHeID }) {
@@ -1734,16 +1700,8 @@ def performRepair() {
 		initializeRollbackState("update")
 
 		manifestForRollback = installedManifest
-		for (bundleToInstall in manifest.bundles) {
-			def location = getItemDownloadLocation(bundleToInstall)
-			bundleToInstall.beta = shouldInstallBeta(bundleToInstall) //added to fix bundle beta flag on repair.
-			def bundleContents = bundleFiles[location]
-			setBackgroundStatusMessage("Installing ${location}")
-			if (!installBundle(location)) {
-				return rollback("Failed to install bundle ${location}. Please notify the package developer.", false)
-			}
-			else
-				completedActions["bundleInstalls"] << bundleToInstall
+		if (installedManifest.bundles || manifest.bundles) {
+			manifest.bundles = installedManifest.bundles ?: []
 		}
 
 		for (app in manifest.apps) {
@@ -1758,9 +1716,13 @@ def performRepair() {
 				setBackgroundStatusMessage("Reinstalling ${app.name}")
 				if (upgradeApp(app.heID, appFiles[location])) {
 					completedActions["appUpgrades"] << [heID:app.heID,source:sourceCode]
+					if (app.oauth) {
+						enableOAuth(app.heID)
+					}
 				}
-				else
+				else {
 					return rollback("Failed to upgrade app ${location}.  Please notify the package developer.", runInBackground)
+				}
 			}
 			else if (app.required) {
 				def location = getItemDownloadLocation(app)
@@ -1769,11 +1731,11 @@ def performRepair() {
 				if (id != null) {
 					app.heID = id
 					app.beta = shouldInstallBeta(app)
-					if (app.oauth)
-						enableOAuth(app.heID)
+					if (app.oauth) { enableOAuth(app.heID) }
 				}
-				else
+				else {
 					return rollback("Failed to install app ${location}.  Please notify the package developer.", runInBackground)
+				}
 			}
 		}
 
@@ -1788,8 +1750,9 @@ def performRepair() {
 				if (upgradeDriver(driver.heID, driverFiles[location])) {
 					completedActions["driverUpgrades"] << [heID:driver.heID,source:sourceCode]
 				}
-				else
+				else {
 					return rollback("Failed to upgrade driver ${location}.  Please notify the package developer.", runInBackground)
+				}
 			}
 			else if (driver.required) {
 				def location = getItemDownloadLocation(driver)
@@ -1799,8 +1762,9 @@ def performRepair() {
 					driver.heID = id
 					driver.beta = shouldInstallBeta(driver)
 				}
-				else
+				else {
 					return rollback("Failed to install driver ${location}.  Please notify the package developer.", runInBackground)
+				}
 			}
 		}
 
@@ -1812,14 +1776,15 @@ def performRepair() {
 
 			def fileInstaller = (txType == "binary") ? this.&installFileBinary : this.&installFile
 			if (!fileInstaller(fileToInstall.id, fileToInstall.name, fileContents)) {
-			    return rollback("Failed to install file ${location}. Please notify the package developer.", false)
+				return rollback("Failed to install file ${location}. Please notify the package developer.", false)
 			}
 			completedActions["fileInstalls"] << fileToInstall
 
 		}
 
-		if (state.manifests[pkgRepair] != null)
+		if (state.manifests[pkgRepair] != null) {
 			copyInstalledItemsToNewManifest(state.manifests[pkgRepair], manifest)
+		}
 		state.manifests[pkgRepair] = manifest
 		minimizeStoredManifests()
 	}
@@ -1827,18 +1792,17 @@ def performRepair() {
 	}
 
 	logDebug "Repair complete"
-	if (runInBackground == true)
-		return true
-	}
-	finally {
+	if (runInBackground != true) {
 		atomicState.backgroundActionInProgress = false
+	}
+	else {
+		return true
 	}
 }
 
 // Uninstall a package pathway
 def prefPkgUninstall() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgUninstall"
 	def pkgsToList = getInstalledPackages(false)
 
@@ -1856,8 +1820,7 @@ def prefPkgUninstall() {
 }
 
 def prefPkgUninstallConfirm() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgUninstallConfirm"
 	return dynamicPage(name: "prefPkgUninstallConfirm", title: "", nextPage: "prefUninstall", install: false, uninstall: false) {
 		displayHeader(' UnInstall')
@@ -1869,18 +1832,21 @@ def prefPkgUninstallConfirm() {
 			for (pkgToUninstall in pkgUninstall) {
 				def pkg = state.manifests[pkgToUninstall]
 				for (app in pkg.apps) {
-					if (app.heID != null)
+					if (app.heID != null) {
 						str += "<li>${app.name} (App)</li>"
+					}
 				}
 
 				for (driver in pkg.drivers) {
-					if (driver.heID != null)
+					if (driver.heID != null) {
 						str += "<li>${driver.name} (Device Driver)</li>"
+					}
 				}
 
 				for (bundle in pkg.bundles) {
-					if (bundle.name != null)
+					if (bundle.name != null) {
 						str += "<li>${bundle.name} (Bundle)</li>"
+					}
 				}
 			}
 			str += "</ul>"
@@ -1895,8 +1861,7 @@ def prefPkgUninstallConfirm() {
 }
 
 def prefUninstall() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	if (errorOccurred == true) {
 		return buildErrorPage(errorTitle, errorMessage)
 	}
@@ -1922,8 +1887,9 @@ def prefUninstall() {
 }
 
 def performUninstall() {
-	if (!login())
+	if (!login()) {
 		return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", false)
+	}
 
 	if (location.hub.firmwareVersionString >= "2.3.6.126") {
 		def preflight = getUninstallPreflight()
@@ -1954,8 +1920,9 @@ def performUninstall() {
 				if (uninstallApp(app.heID)) {
 					completedActions["appUninstalls"] << [id:app.id,source:sourceCode]
 				}
-				else
+				else {
 					return rollback("Failed to uninstall app ${app.location}, it may be in use. Please delete all instances of this app before uninstalling the package.", false)
+				}
 			}
 		}
 
@@ -1966,8 +1933,9 @@ def performUninstall() {
 				if (uninstallDriver(driver.heID)) {
 					completedActions["driverUninstalls"] << [id:driver.id,source:sourceCode]
 				}
-				else
+				else {
 					return rollback("Failed to uninstall driver ${driver.location}. Please delete all instances of this device before uninstalling the package.", false)
+				}
 			}
 
 		}
@@ -1994,7 +1962,7 @@ def performUninstall() {
 
 		if (pkgBetaOn) {
 			app.updateSetting("pkgBetaOn", pkgBetaOn.minus(pkg.packageName))
-			if (pkgBetaOn.isEmpty()) app.updateSetting("includeBetas", false)
+			if (pkgBetaOn.isEmpty()) { app.updateSetting("includeBetas", false) }
 		}
 
 		state.manifests.remove(pkgToUninstall)
@@ -2015,12 +1983,14 @@ def getUninstallPreflight() {
 			continue
 		}
 		for (app in (pkg.apps ?: [])) {
-			if (app.heID != null)
+			if (app.heID != null) {
 				appsToCheck << [packageName:pkg.packageName, item:app]
+			}
 		}
 		for (driver in (pkg.drivers ?: [])) {
-			if (driver.heID != null)
+			if (driver.heID != null) {
 				driversToCheck << [packageName:pkg.packageName, item:driver]
+			}
 		}
 	}
 
@@ -2030,30 +2000,37 @@ def getUninstallPreflight() {
 
 	for (appToCheck in appsToCheck) {
 		def installedApp = installedApps.find { it.id == appToCheck.item.heID.toString() }
-		if (installedApp == null || !(installedApp.usedBy instanceof List))
+		if (installedApp == null || !(installedApp.usedBy instanceof List)) {
 			errors << "Usage information was not available for app ${appToCheck.item.name} in ${appToCheck.packageName}."
-		else if (!installedApp.usedBy.isEmpty())
+		}
+		else if (!installedApp.usedBy.isEmpty()) {
 			blockers << [packageName:appToCheck.packageName, name:appToCheck.item.name, type:"App", count:installedApp.usedBy.size()]
+		}
 	}
 
 	for (driverToCheck in driversToCheck) {
 		def installedDriver = installedDrivers.find { it.id == driverToCheck.item.heID.toString() }
-		if (installedDriver == null || !(installedDriver.usedBy instanceof List))
+		if (installedDriver == null || !(installedDriver.usedBy instanceof List)) {
 			errors << "Usage information was not available for driver ${driverToCheck.item.name} in ${driverToCheck.packageName}."
-		else if (!installedDriver.usedBy.isEmpty())
+		}
+		else if (!installedDriver.usedBy.isEmpty()) {
 			blockers << [packageName:driverToCheck.packageName, name:driverToCheck.item.name, type:"Driver", count:installedDriver.usedBy.size()]
+		}
 	}
 
 	return [blockers:blockers, errors:errors]
 }
 
 def addUpdateDetails(pkgId, pkgName, releaseNotes, updateType, item, forceProduction = false) {
-	if (updateDetails[pkgId] == null)
+	if (updateDetails[pkgId] == null) {
 		updateDetails[pkgId] = [name: null, releaseNotes: null, items: [], forceProduction: null]
-	if (pkgName != null)
+	}
+	if (pkgName != null) {
 		updateDetails[pkgId].name = pkgName
-	if (releaseNotes != null)
+	}
+	if (releaseNotes != null) {
 		updateDetails[pkgId].releaseNotes = releaseNotes
+	}
 	updateDetails[pkgId].items << [type: updateType,  id: item?.id, name: item?.name, forceProduction: forceProduction]
 
 }
@@ -2068,15 +2045,17 @@ def performUpdateCheck() {
 			def manifest = getJSONFile(pkg.key)
 			if (shouldInstallBeta(manifest)) {
 				manifest = getJSONFile(getItemDownloadLocation(manifest))
-				if (manifest)
+				if (manifest) {
 					manifest.beta = true
+				}
 				else {
 					manifest = getJSONFile(pkg.key)
 					manifest.beta = false
 				}
 			}
-			else
+			else {
 				manifest.beta = false
+			}
 
 			if (manifest == null) {
 				log.warn "Found a bad manifest ${pkg.key}, please notify the package developer."
@@ -2088,7 +2067,7 @@ def performUpdateCheck() {
 				continue
 			}
 			def betaSelected = false
-				if (includeBetas) {
+			if (includeBetas) {
 				betaSelected = pkgBetaOn?.contains(state.manifests[pkg.key].packageName)
 			}
 
@@ -2115,7 +2094,7 @@ def performUpdateCheck() {
 									}
 									appOrDriverNeedsUpdate = true
 									def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                              				addUpdateDetails(pkg.key, manifest.packageName, notes, "specificapp", app, newVersionResult.forceProduction)
+									addUpdateDetails(pkg.key, manifest.packageName, notes, "specificapp", app, newVersionResult.forceProduction)
 								}
 							}
 							else if ((!installedApp || (!installedApp.required && installedApp.heID == null)) && app.required) {
@@ -2123,8 +2102,8 @@ def performUpdateCheck() {
 									packagesWithUpdates << ["${pkg.key}": "${state.manifests[pkg.key].packageName} (driver or app has a new requirement)"]
 								}
 								appOrDriverNeedsUpdate = true
-                  					def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                  					addUpdateDetails(pkg.key, manifest.packageName, notes, "reqapp", app, newVersionResult.forceProduction)
+								def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
+								addUpdateDetails(pkg.key, manifest.packageName, notes, "reqapp", app, newVersionResult.forceProduction)
 							}
 							else if (!installedApp && !app.required) {
 								if (!appOrDriverNeedsUpdate) { // Only add a package to the list once
@@ -2132,7 +2111,7 @@ def performUpdateCheck() {
 								}
 								appOrDriverNeedsUpdate = true
 								def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                        				addUpdateDetails(pkg.key, manifest.packageName, notes, "optapp", app, newVersionResult.forceProduction)
+								addUpdateDetails(pkg.key, manifest.packageName, notes, "optapp", app, newVersionResult.forceProduction)
 							}
 						}
 					}
@@ -2151,8 +2130,8 @@ def performUpdateCheck() {
 										packagesWithUpdates << ["${pkg.key}": "${state.manifests[pkg.key].packageName} (driver or app has a new version)"]
 									}
 									appOrDriverNeedsUpdate = true
-                        					def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                        					addUpdateDetails(pkg.key, manifest.packageName, notes, "specificdriver", driver, newVersionResult.forceProduction)
+									def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
+									addUpdateDetails(pkg.key, manifest.packageName, notes, "specificdriver", driver, newVersionResult.forceProduction)
 								}
 							}
 							else if ((!installedDriver || (!installedDriver.required && installedDriver.heID == null)) && driver.required) {
@@ -2160,12 +2139,12 @@ def performUpdateCheck() {
 									packagesWithUpdates << ["${pkg.key}": "${state.manifests[pkg.key].packageName} (driver or app has a new requirement)"]
 								}
 								appOrDriverNeedsUpdate = true
-                        				def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                        				addUpdateDetails(pkg.key, manifest.packageName, notes, "reqdriver", driver, newVersionResult.forceProduction)
+								def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
+								addUpdateDetails(pkg.key, manifest.packageName, notes, "reqdriver", driver, newVersionResult.forceProduction)
 							}
 							else if (!installedDriver && !driver.required) {
-                        				def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                        				addUpdateDetails(pkg.key, manifest.packageName, notes, "optdriver", driver, newVersionResult.forceProduction)
+								def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
+								addUpdateDetails(pkg.key, manifest.packageName, notes, "optdriver", driver, newVersionResult.forceProduction)
 								if (!appOrDriverNeedsUpdate) { // Only add a package to the list once
 									packagesWithUpdates << ["${pkg.key}": "${state.manifests[pkg.key].packageName} (new optional app or driver is available)"]
 								}
@@ -2178,25 +2157,25 @@ def performUpdateCheck() {
 					}
 				}
 				for (bundle in manifest.bundles) {
-				    try {
-				        if (bundle.id) { // skip if a bundle is not actually defined
-				            def installedBundle = getBundleById(state.manifests[pkg.key], bundle.id)
-				            if (bundle?.version != null && installedBundle?.version != null) {
-							newVersionResult = newVersionAvailable(bundle, installedBundle, betaSelected)
-							if (newVersionResult.newVersion) {
-								if (!appOrDriverNeedsUpdate) {// Only add a package to the list once
-									packagesWithUpdates << ["${pkg.key}": "${state.manifests[pkg.key].packageName} (driver or app has a new version)"]
+					try {
+						if (bundle.id) { // skip if a bundle is not actually defined
+							def installedBundle = getBundleById(state.manifests[pkg.key], bundle.id)
+							if (bundle?.version != null && installedBundle?.version != null) {
+								newVersionResult = newVersionAvailable(bundle, installedBundle, betaSelected)
+								if (newVersionResult.newVersion) {
+									if (!appOrDriverNeedsUpdate) {// Only add a package to the list once
+										packagesWithUpdates << ["${pkg.key}": "${state.manifests[pkg.key].packageName} (driver or app has a new version)"]
+									}
+									appOrDriverNeedsUpdate = true
+									def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
+									addUpdateDetails(pkg.key, manifest.packageName, notes, "bundle", bundle, newVersionResult.forceProduction)
 								}
-								appOrDriverNeedsUpdate = true
-                        				def notes = (betaSelected && manifest.betaReleaseNotes) ? manifest.betaReleaseNotes : manifest.releaseNotes
-                        				addUpdateDetails(pkg.key, manifest.packageName, notes, "bundle", bundle, newVersionResult.forceProduction)
 							}
-						} 
-				        }
-				    }
-				    catch (e) {
+						}
+					}
+					catch (e) {
 						logInfo "Skipping a bad bundle manifest ${state.manifests[pkg.key].packageName}. ${e} Please notify the package developer."
-				    }
+					}
 				}
 			}
 		}
@@ -2210,8 +2189,7 @@ def performUpdateCheck() {
 }
 
 def prefPkgUpdate() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	if (errorOccurred == true) {
 		return buildErrorPage(errorTitle, errorMessage)
 	}
@@ -2264,10 +2242,12 @@ def prefPkgUpdate() {
 
 				}
 				section {
-					if (updateDetails?.size() > 0 && pkgsToUpdate != null)
+					if (updateDetails?.size() > 0 && pkgsToUpdate != null) {
 						showHideNextButton(true)
-					else
+					}
+					else {
 						showHideNextButton(false)
+					}
 				}
 				section {
 					paragraph "<hr>"
@@ -2284,8 +2264,7 @@ def prefPkgUpdate() {
 }
 
 def prefPkgVerifyUpdates() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgVerifyUpdates"
 	statusMessage = ""
 	atomicState.backgroundActionInProgress = null
@@ -2295,10 +2274,12 @@ def prefPkgVerifyUpdates() {
 
 	def updatesToInstall = "<ul>"
 
-	if (pkgsToUpdate.size() == packagesWithUpdates.size())
+	if (pkgsToUpdate.size() == packagesWithUpdates.size()) {
 		app.updateLabel("Hubitat Package Manager")
-	else
+	}
+	else {
 		app.updateLabel("Hubitat Package Manager <span style='color:green'>Updates Available</span>")
+	}
 
 	for (pkg in pkgsToUpdate) {
 		updatesToInstall += "<li>${state.manifests[pkg].packageName}"
@@ -2306,7 +2287,7 @@ def prefPkgVerifyUpdates() {
 		def notes = (updateDetails[pkg].betaReleaseNotes) ? updateDetails[pkg].betaReleaseNotes : updateDetails[pkg].releaseNotes
 		if (notes) {
 			updatesToInstall += "<br>"
-			updatesToInstall += "<textarea rows=6 class='mdl-textfield' readonly='true'>$notes</textarea>"	
+			updatesToInstall += "<textarea rows=6 class='mdl-textfield' readonly='true'>$notes</textarea>"
 			updatesToInstall += "</li>"
 		}
 	}
@@ -2323,8 +2304,9 @@ def prefPkgVerifyUpdates() {
 		section {
 			paragraph "<b>Install Updates?</b>"
 			paragraph "The following updates will be installed: ${updatesToInstall}"
-			if (optStrToInstall != "<ul></ul>")
+			if (optStrToInstall != "<ul></ul>") {
 				paragraph "The following optional items will be added: ${optStrToInstall}"
+			}
 			paragraph "Click Next to continue. This may take some time."
 		}
 		section {
@@ -2335,8 +2317,7 @@ def prefPkgVerifyUpdates() {
 }
 
 def prefPkgUpdatesComplete() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 
 	if (errorOccurred == true) {
 		return buildErrorPage(errorTitle, errorMessage)
@@ -2365,8 +2346,9 @@ def prefPkgUpdatesComplete() {
 		}
 	}
 	else {
-		if (!atomicState.hpmUpgraded)
+		if (!atomicState.hpmUpgraded) {
 			return complete("Updates complete", "The updates have been installed, click Next to return to the Main Menu.")
+		}
 		else {
 			return complete("Updates complete", "The updates have been installed, click Done to continue.", true)
 		}
@@ -2377,10 +2359,12 @@ def shouldUpgrade(pkg, id) {
 	def pkgUpdateDetails = updateDetails[pkg]
 
 	for (updateItem in pkgUpdateDetails.items) {
-		if (updateItem.type == "package")
+		if (updateItem.type == "package") {
 			return true
-		else if ((updateItem.type == "specificapp" || updateItem.type == "specificdriver") && updateItem.id == id)
+		}
+		else if ((updateItem.type == "specificapp" || updateItem.type == "specificdriver") && updateItem.id == id) {
 			return true
+		}
 	}
 	return false
 }
@@ -2388,8 +2372,9 @@ def shouldUpgrade(pkg, id) {
 def optionalItemsOnly(pkg) {
 	def pkgUpdateDetails = updateDetails[pkg]
 	for (updateItem in pkgUpdateDetails.items) {
-		if (updateItem.type == "package" || updateItem.type == "specificapp" || updateItem.type == "specificdriver" || updateItem.type == "reqapp" || updateItem.type == "reqdriver")
+		if (updateItem.type == "package" || updateItem.type == "specificapp" || updateItem.type == "specificdriver" || updateItem.type == "reqapp" || updateItem.type == "reqdriver") {
 			return false
+		}
 	}
 	return true
 }
@@ -2398,10 +2383,12 @@ def forceProduction(pkg, id) {
 	def pkgUpdateDetails = updateDetails[pkg]
 
 	for (updateItem in pkgUpdateDetails.items) {
-		if (updateItem.type == "package")
+		if (updateItem.type == "package") {
 			return updateItem.forceProduction
-		else if ((updateItem.type == "specificapp" || updateItem.type == "specificdriver") && updateItem.id == id)
+		}
+		else if (updateItem.type in ["specificapp", "specificdriver", "bundle"] && updateItem.id == id) {
 			return updateItem.forceProduction
+		}
 	}
 	return false
 }
@@ -2428,30 +2415,31 @@ def performUpdates(runInBackground) {
 
 		if (shouldInstallBeta(manifest)) {
 			manifest = getJSONFile(getItemDownloadLocation(manifest))
-			if (manifest)
-				manifest.beta = true
-			else
-				manifest = getJSONFile(pkg)
+			if (manifest) { manifest.beta = true }
+			else { manifest = getJSONFile(pkg) }
 		}
-		else
-			manifest.beta = false
+		else { manifest.beta = false }
 		def installedManifest = state.manifests[pkg]
 
 		downloadedManifests[pkg] = manifest
 		if (manifest) {
 			def fileMgrResults = downloadFileManagerFiles(manifest)
-			if (fileMgrResults.success)
+			if (fileMgrResults.success) {
 				fileManagerFiles = fileManagerFiles + fileMgrResults.files
-			else
+			}
+			else {
 				return triggerError("Failed download of file", "An error occurred downloading ${fileMgrResults.name}", false)
+			}
 			for (app in manifest.apps) {
 				if (isAppInstalled(installedManifest,app.id)) {
 					if (shouldUpgrade(pkg, app.id)) {
 						def location
-						if (!forceProduction(pkg, app.id))
+						if (!forceProduction(pkg, app.id)) {
 							location = getItemDownloadLocation(app)
-						else
+						}
+						else {
 							location = app.location
+						}
 						setBackgroundStatusMessage("Downloading ${app.name}")
 						def fileContents = downloadFile(location)
 						if (fileContents == null) {
@@ -2465,10 +2453,12 @@ def performUpdates(runInBackground) {
 				}
 				else if (app.required && !optionalItemsOnly(pkg)) {
 					def location
-					if (!forceProduction(pkg, app.id))
+					if (!forceProduction(pkg, app.id)) {
 						location = getItemDownloadLocation(app)
-					else
+					}
+					else {
 						location = app.location
+					}
 					setBackgroundStatusMessage("Downloading ${app.name} because it is required and not installed")
 					def fileContents = downloadFile(location)
 					if (fileContents == null) {
@@ -2481,10 +2471,8 @@ def performUpdates(runInBackground) {
 				}
 				else {
 					def location
-					if (!forceProduction(pkg, app.id))
-						location = getItemDownloadLocation(app)
-					else
-						location = app.location
+					if (!forceProduction(pkg, app.id)) { location = getItemDownloadLocation(app) }
+					else { location = app.location }
 					for (optItem in pkgsToAddOpt) {
 						def splitParts = optItem.split('~')
 						if (splitParts[0] == pkg) {
@@ -2507,10 +2495,8 @@ def performUpdates(runInBackground) {
 				if (isDriverInstalled(installedManifest,driver.id)) {
 					if (shouldUpgrade(pkg, driver.id)) {
 						def location
-						if (!forceProduction(pkg, driver.id))
-							location = getItemDownloadLocation(driver)
-						else
-							location = driver.location
+						if (!forceProduction(pkg, driver.id)) { location = getItemDownloadLocation(driver) }
+						else { location = driver.location }
 						setBackgroundStatusMessage("Downloading ${driver.name}")
 						def fileContents = downloadFile(location)
 						if (fileContents == null) {
@@ -2524,10 +2510,8 @@ def performUpdates(runInBackground) {
 				}
 				else if (driver.required && !optionalItemsOnly(pkg)) {
 					def location
-					if (!forceProduction(pkg, driver.id))
-						location = getItemDownloadLocation(driver)
-					else
-						location = driver.location
+					if (!forceProduction(pkg, driver.id)) { location = getItemDownloadLocation(driver) }
+					else { location = driver.location }
 					setBackgroundStatusMessage("Downloading ${driver.name} because it is required and not installed")
 					def fileContents = downloadFile(location)
 					if (fileContents == null) {
@@ -2540,10 +2524,8 @@ def performUpdates(runInBackground) {
 				}
 				else {
 					def location
-					if (!forceProduction(pkg, driver.id))
-						location = getItemDownloadLocation(driver)
-					else
-						location = driver.location
+					if (!forceProduction(pkg, driver.id)) { location = getItemDownloadLocation(driver) }
+					else { location = driver.location }
 					for (optItem in pkgsToAddOpt) {
 						def splitParts = optItem.split('~')
 						if (splitParts[0] == pkg && splitParts[1] == driver.id) {
@@ -2588,18 +2570,20 @@ def performUpdates(runInBackground) {
 			initializeRollbackState("update")
 
 			manifestForRollback = manifest
-			if (manifest.betaVersion && includeBetas)
-				manifest.beta = true
+			if (manifest.betaVersion && includeBetas) { manifest.beta = true }
 
 			for (bundle in manifest.bundles) {
-				def location = getItemDownloadLocation(bundle)
+				def useBeta = !forceProduction(pkg, bundle.id) && shouldInstallBeta(bundle)
+				def location = useBeta ? bundle.betaLocation : bundle.location
 				setBackgroundStatusMessage("Installing ${location}")
-				bundle.beta = shouldInstallBeta(bundle) && !forceProduction(pkg, bundle.id)
 				if (!installBundle(location)) {
-					return rollback("Failed to install bundle ${location}. Please notify the package developer.", false)
+					resultData.success = false
+					resultData.failed << pkg
+					resultData.message = rollback("Failed to install bundle ${location}. Please notify the package developer.", runInBackground)
+					return resultData
 				}
-				else
-					completedActions["bundleInstalls"] << bundle
+				bundle.beta = useBeta
+				completedActions["bundleInstalls"] << bundle
 			}
 
 			// installBundle can re-register the apps/drivers packaged inside the bundle under new
@@ -2611,10 +2595,8 @@ def performUpdates(runInBackground) {
 				if (isAppInstalled(installedManifest,app.id)) {
 					if (shouldUpgrade(pkg, app.id)) {
 						def location
-						if (!forceProduction(pkg, app.id))
-							location = getItemDownloadLocation(app)
-						else
-							location = app.location
+						if (!forceProduction(pkg, app.id)) { location = getItemDownloadLocation(app) }
+						else { location = app.location }
 						def upgradeSucceeded = false
 						try {
 							app.heID = getAppById(installedManifest, app.id).heID
@@ -2657,17 +2639,14 @@ def performUpdates(runInBackground) {
 				}
 				else if (app.required && !optionalItemsOnly(pkg)) {
 					def location
-					if (!forceProduction(pkg, app.id))
-						location = getItemDownloadLocation(app)
-					else
-						location = app.location
+					if (!forceProduction(pkg, app.id)) { location = getItemDownloadLocation(app) }
+					else { location = app.location }
 					setBackgroundStatusMessage("Installing ${app.name}")
 					def id = installApp(appFiles[location])
 					if (id != null) {
 						app.heID = id
 						app.beta = shouldInstallBeta(app) && !forceProduction(pkg, app.id)
-						if (app.oauth)
-							enableOAuth(app.heID)
+						if (app.oauth) { enableOAuth(app.heID) }
 					}
 					else {
 						resultData.success = false
@@ -2678,10 +2657,8 @@ def performUpdates(runInBackground) {
 				}
 				else {
 					def location
-					if (!forceProduction(pkg, app.id))
-						location = getItemDownloadLocation(app)
-					else
-						location = app.location
+					if (!forceProduction(pkg, app.id)) { location = getItemDownloadLocation(app) }
+					else { location = app.location }
 					for (optItem in pkgsToAddOpt) {
 						def splitParts = optItem.split('~')
 						if (splitParts[0] == pkg) {
@@ -2691,8 +2668,7 @@ def performUpdates(runInBackground) {
 								if (id != null) {
 									app.heID = id
 									app.beta = shouldInstallBeta(app) && !forceProduction(pkg, app.id)
-									if (app.oauth)
-										enableOAuth(app.heID)
+									if (app.oauth) { enableOAuth(app.heID) }
 								}
 								else {
 									resultData.success = false
@@ -2710,10 +2686,8 @@ def performUpdates(runInBackground) {
 				if (isDriverInstalled(installedManifest,driver.id)) {
 					if (shouldUpgrade(pkg, driver.id)) {
 						def location
-						if (!forceProduction(pkg, driver.id))
-							location = getItemDownloadLocation(driver)
-						else
-							location = driver.location
+						if (!forceProduction(pkg, driver.id)) { location = getItemDownloadLocation(driver) }
+						else { location = driver.location }
 						def upgradeSucceeded = false
 						try {
 							driver.heID = getDriverById(installedManifest, driver.id).heID
@@ -2754,10 +2728,8 @@ def performUpdates(runInBackground) {
 				}
 				else if (driver.required && !optionalItemsOnly(pkg)) {
 					def location
-					if (!forceProduction(pkg, driver.id))
-						location = getItemDownloadLocation(driver)
-					else
-						location = driver.location
+					if (!forceProduction(pkg, driver.id)) { location = getItemDownloadLocation(driver) }
+					else { location = driver.location }
 					setBackgroundStatusMessage("Installing ${driver.name}")
 					def id = installDriver(driverFiles[location])
 					if (id != null) {
@@ -2773,10 +2745,8 @@ def performUpdates(runInBackground) {
 				}
 				else {
 					def location
-					if (!forceProduction(pkg, driver.id))
-						location = getItemDownloadLocation(driver)
-					else
-						location = driver.location
+					if (!forceProduction(pkg, driver.id)) { location = getItemDownloadLocation(driver) }
+					else { location = driver.location }
 					for (optItem in pkgsToAddOpt) {
 						def splitParts = optItem.split('~')
 						if (splitParts[0] == pkg) {
@@ -2807,18 +2777,17 @@ def performUpdates(runInBackground) {
 
 				def fileInstaller = (txType == "binary") ? this.&installFileBinary : this.&installFile
 				if (!fileInstaller(fileToInstall.id, fileToInstall.name, fileContents)) {
-				    return rollback("Failed to install file ${location}. Please notify the package developer.", false)
+					return rollback("Failed to install file ${location}. Please notify the package developer.", false)
 				}
 				completedActions["fileInstalls"] << fileToInstall
 			}
 
-			if (state.manifests[pkg] != null)
+			if (state.manifests[pkg] != null) {
 				copyInstalledItemsToNewManifest(state.manifests[pkg], manifest)
+			}
 			resultData.succeeded << pkg
 			state.manifests[pkg] = manifest
 			minimizeStoredManifests()
-		}
-		else {
 		}
 	}
 	if (hpmSelfUpdateRequested) {
@@ -2839,8 +2808,9 @@ def performUpdates(runInBackground) {
 
 	state.updatesNotified = false
 	logDebug "Updates complete"
-	if (runInBackground != true)
+	if (runInBackground != true) {
 		atomicState.backgroundActionInProgress = false
+	}
 	else {
 		resultData.success = true
 		return resultData
@@ -2848,8 +2818,7 @@ def performUpdates(runInBackground) {
 }
 
 def prefPkgMatchUp() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgMatchUp"
 
 	return dynamicPage(name: "prefPkgMatchUp", title: "", nextPage: "prefPkgMatchUpVerify", install: false, uninstall: false) {
@@ -2927,8 +2896,9 @@ def prefPkgMatchUpVerify() {
 }
 
 def performPackageMatchup() {
-	if (!login())
-	    return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", false)
+	if (!login()) {
+		return triggerError("Error logging in to hub", "An error occurred logging into the hub. Please verify your Hub Security username and password.", false)
+	}
 
 	if (!matchMethod) {
 		standardMatchupFallback()
@@ -2956,12 +2926,12 @@ def performPackageMatchup() {
 	state.manifests.each { uri, manifest ->
 		manifest.apps?.each { app ->
 			if (app.heID != null) {
-			    allInstalledApps.removeIf { it.id == app.heID.toString() }
+				allInstalledApps.removeIf { it.id == app.heID.toString() }
 			}
 		}
 		manifest.drivers?.each { driver ->
 			if (driver.heID != null) {
-			    allInstalledDrivers.removeIf { it.id == driver.heID.toString() }
+				allInstalledDrivers.removeIf { it.id == driver.heID.toString() }
 			}
 		}
 	}
@@ -2977,7 +2947,7 @@ def performPackageMatchup() {
 		body: postBody,
 		requestContentType: "application/json",
 		contentType: "application/json",
-		timeout: 30 
+		timeout: 30
 	]
 
 	logDebug "HPM: Sending metadata to Fast-Track server."
@@ -2988,7 +2958,7 @@ def performPackageMatchup() {
 				setBackgroundStatusMessage("HPM: Fast-Track matched ${response.data.size()} packages.")
 
 				def packagesToMatchAgainst = response.data
-				packagesMatchingInstalledEntries = [] 
+				packagesMatchingInstalledEntries = []
 
 				for (pkg in packagesToMatchAgainst) {
 					def matchedInstalledApps = []
@@ -2997,13 +2967,13 @@ def performPackageMatchup() {
 					// Match Apps back to real Hubitat objects
 					pkg.matchedApps?.each { sApp ->
 						def localMatch = allInstalledApps.find { it.id == sApp.id.toString() }
-						if (localMatch) matchedInstalledApps << localMatch
+						if (localMatch) { matchedInstalledApps << localMatch }
 					}
 
 					// Match Drivers back to real Hubitat objects
 					pkg.matchedDrivers?.each { sDrv ->
 						def localMatch = allInstalledDrivers.find { it.id == sDrv.id.toString() }
-						if (localMatch) matchedInstalledDrivers << localMatch
+						if (localMatch) { matchedInstalledDrivers << localMatch }
 					}
 
 					// Populate and add to the UI list
@@ -3018,11 +2988,12 @@ def performPackageMatchup() {
 				state.fastTrackResults = packagesMatchingInstalledEntries
 				setBackgroundStatusMessage("Matchup complete")
 				atomicState.backgroundActionInProgress = false
-				return 
+				return
 
-			} else {
-		        log.warn "HPM: Server returned unexpected data format. Falling back."
-		        standardMatchupFallback()
+			}
+			else {
+				log.warn "HPM: Server returned unexpected data format. Falling back."
+				standardMatchupFallback()
 			}
 		}
 	} catch (e) {
@@ -3082,12 +3053,14 @@ def performMatchupManifestsComplete(results, data) {
 	// Filter out anything that already has an associated package
 	for (manifest in state.manifests) {
 		for (app in manifest.value.apps) {
-			if (app.heID != null)
+			if (app.heID != null) {
 				allInstalledApps.removeIf {it -> it.id == app.heID}
+			}
 		}
 		for (driver in manifest.value.drivers) {
-			if (driver.heID != null)
+			if (driver.heID != null) {
 				allInstalledDrivers.removeIf {it -> it.id == driver.heID}
+			}
 		}
 	}
 
@@ -3095,8 +3068,9 @@ def performMatchupManifestsComplete(results, data) {
 	for (uri in results.keySet()) {
 		def result = results[uri]
 		def manifestContents = result.result
-		if (manifestContents == null)
+		if (manifestContents == null) {
 			logInfo "Ignoring an incomplete manifest ${uri}. Please notify the package developer."
+		}
 		else {
 			def pkgDetails = [
 				gitHubUrl: data.manifestData[uri].gitHubUrl,
@@ -3118,13 +3092,11 @@ def performMatchupManifestsComplete(results, data) {
 
 		for (app in pkg.manifest.apps) {
 			def appsToAdd = findMatchingAppOrDriver(allInstalledApps, app)
-			if (appsToAdd != null)
-				matchedInstalledApps << appsToAdd
+			if (appsToAdd != null) { matchedInstalledApps << appsToAdd }
 		}
 		for (driver in pkg.manifest.drivers) {
 			def driversToAdd = findMatchingAppOrDriver(allInstalledDrivers, driver)
-			if (driversToAdd != null)
-				matchedInstalledDrivers << driversToAdd
+			if (driversToAdd != null) { matchedInstalledDrivers << driversToAdd }
 		}
 		if (matchedInstalledApps?.size() > 0 || matchedInstalledDrivers?.size() > 0) {
 			pkg.matchedApps = matchedInstalledApps
@@ -3137,8 +3109,7 @@ def performMatchupManifestsComplete(results, data) {
 }
 
 def prefPkgMatchUpComplete() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgMatchUpComplete"
 
 	for (match in pkgMatches) {
@@ -3147,14 +3118,12 @@ def prefPkgMatchUpComplete() {
 			def manifest = matchFromState.manifest
 			def installedApps = matchFromState.matchedApps
 			def installedDrivers = matchFromState.matchedDrivers
-			if (!pkgUpToDate && manifest.version != null)
-				manifest.version = "0.0"
+			if (!pkgUpToDate && manifest.version != null) { manifest.version = "0.0" }
 			for (app in manifest.apps) {
 				def installedApp = findMatchingAppOrDriver(installedApps, app)
 				if (installedApp != null) {
 					app.heID = installedApp.id
-					if (!pkgUpToDate && app.version != null)
-						app.version = "0.0"
+					if (!pkgUpToDate && app.version != null) { app.version = "0.0" }
 				}
 			}
 
@@ -3162,16 +3131,18 @@ def prefPkgMatchUpComplete() {
 				def installedDriver = findMatchingAppOrDriver(installedDrivers, driver)
 				if (installedDriver != null) {
 					driver.heID = installedDriver.id
-					if (!pkgUpToDate && driver.version != null)
-						driver.version = "0.0"
+					if (!pkgUpToDate && driver.version != null) {driver.version = "0.0"}
 				}
 			}
-			if (state.manifests[match])
+			if (state.manifests[match]) {
 				copyInstalledItemsToNewManifest(state.manifests[match], manifest)
-			if (matchFromState.gitHubUrl != null)
+			}
+			if (matchFromState.gitHubUrl != null) {
 				manifest.gitHubUrl = matchFromState.gitHubUrl
-			if (matchFromState.payPalUrl != null)
+			}
+			if (matchFromState.payPalUrl != null) {
 				manifest.payPalUrl = matchFromState.payPalUrl
+			}
 			state.manifests[match] = manifest
 			minimizeStoredManifests()
 		}
@@ -3183,10 +3154,12 @@ def prefPkgMatchUpComplete() {
 		displayHeader(' MatchUp')
 		section {
 			paragraph "<b>Match Up Complete</b>"
-			if (pkgUpToDate)
+			if (pkgUpToDate) {
 				paragraph "The selected packages have been marked as installed. Click Done to continue."
-			else
+			}
+			else {
 				paragraph "The selected packages have been marked as installed. Click Done to continue. If you wish to update the packages to the latest version, run an <b>Update</b>."
+			}
 		}
 		section {
 			paragraph "<hr>"
@@ -3196,8 +3169,7 @@ def prefPkgMatchUpComplete() {
 }
 
 def prefPkgUnMatch() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	state.remove("UnMatch")
 	logDebug "prefPkgUnMatch"
 
@@ -3216,8 +3188,7 @@ def prefPkgUnMatch() {
 }
 
 def prefPkgUnMatchVerify() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgUnMatchVerify"
 
 	return dynamicPage(name: "prefPkgUnMatchVerify", title: "", nextPage: "prefPkgUnMatchComplete", install: false, uninstall: false) {
@@ -3230,18 +3201,15 @@ def prefPkgUnMatchVerify() {
 			for (pkgToUnM in pkgUnMatch) {
 				def pkg = state.manifests[pkgToUnM]
 				for (app in pkg.apps) {
-					if (app.heID != null)
-						str += "<li>${app.name} (App)</li>"
+					if (app.heID != null) { str += "<li>${app.name} (App)</li>" }
 				}
 
 				for (driver in pkg.drivers) {
-					if (driver.heID != null)
-						str += "<li>${driver.name} (Device Driver)</li>"
+					if (driver.heID != null) { str += "<li>${driver.name} (Device Driver)</li>" }
 				}
 
 				for (bundle in pkg.bundles) {
-					if (bundle.name != null)
-						str += "<li>${bundle.name} (Bundle)</li>"
+					if (bundle.name != null) { str += "<li>${bundle.name} (Bundle)</li>" }
 				}
 			}
 			str += "</ul>"
@@ -3256,8 +3224,7 @@ def prefPkgUnMatchVerify() {
 }
 
 def prefPkgUnMatchComplete() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgUnMatchComplete"
 
 	for (pkgToUnM in pkgUnMatch) {
@@ -3277,10 +3244,8 @@ def prefPkgUnMatchComplete() {
 }
 
 def prefPkgView() {
-	if (state.mainMenu)
-		return prefOptions()
-	if (state.UnManaged) 
-		return prefPkgViewUnmanaged()
+	if (state.mainMenu) { return prefOptions() }
+	if (state.UnManaged) { return prefPkgViewUnmanaged() }
 	logDebug "prefPkgView"
 
 	def appsManaged = []
@@ -3297,14 +3262,12 @@ def prefPkgView() {
 			prependBar = true
 		}
 		if (pkg.value.communityLink?.trim()) {
-			if (prependBar)
-				str += "|"
+			if (prependBar) { str += "|" }
 			str += " <a href='${pkg.value.communityLink}' target='_blank'>Community Thread</a> "
 			prependBar = true
 		}
 		if (pkg.value.payPalUrl?.trim()) {
-			if (prependBar)
-				str += "|"
+			if (prependBar) { str += "|" }
 			str += " <a href='${pkg.value.payPalUrl}' target='_blank'>Donate</a>"
 		}
 		str += "<ul>"
@@ -3312,12 +3275,14 @@ def prefPkgView() {
 			str += "<li>${bundle.name} v${getItemVersion(bundle) ?: getItemVersion(pkg.value)} (bundle)</li>"
 		}
 		for (app in pkg.value.apps?.sort { it -> it.name}) {
-			if (app.heID != null)
+			if (app.heID != null) {
 				str += "<li>${app.name} v${getItemVersion(app) ?: getItemVersion(pkg.value)} (app)</li>"
+			}
 		}
 		for (driver in pkg.value.drivers?.sort { it -> it.name}) {
-			if (driver.heID != null)
+			if (driver.heID != null) {
 				str += "<li>${driver.name} v${getItemVersion(driver) ?: getItemVersion(pkg.value)} (driver)</li>"
+			}
 		}
 		str += "</ul></li>"
 	}
@@ -3343,8 +3308,7 @@ def prefPkgView() {
 }
 
 def prefPkgViewUnmanaged() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	logDebug "prefPkgViewUnmanaged"
 	state.remove("UnManaged")
 
@@ -3388,23 +3352,26 @@ def prefPkgViewUnmanaged() {
 def getUnmanagedItems() {
 	def managedAppHeIDs    = [] as Set
 	def managedDriverHeIDs = [] as Set
-	
+
 	state.manifests?.each { manifestUrl, manifest ->
-	    manifest?.apps?.each    { app    -> if (app?.heID != null) managedAppHeIDs    << app.heID.toString() }
-	    manifest?.drivers?.each { driver -> if (driver?.heID != null) managedDriverHeIDs << driver.heID.toString() }
+		manifest?.apps?.each { app ->
+			if (app?.heID != null) { managedAppHeIDs << app.heID.toString() }
+		}
+		manifest?.drivers?.each { driver ->
+			if (driver?.heID != null) { managedDriverHeIDs << driver.heID.toString() }
+		}
 	}
-	
+
 	def allApps    = getAppList()
 	def allDrivers = getDriverList()
 	def unmanagedApps    = allApps?.findAll    { !(it.id?.toString() in managedAppHeIDs) }?.sort { it.title } ?: []
 	def unmanagedDrivers = allDrivers?.findAll { !(it.id?.toString() in managedDriverHeIDs) }?.sort { it.title } ?: []
-	
+
 	return [apps: unmanagedApps, drivers: unmanagedDrivers]
 }
 
 def prefError() {
-	if (state.mainMenu)
-		return prefOptions()
+	if (state.mainMenu) { return prefOptions() }
 	return buildErrorPage(errorTitle, errorMessage)
 }
 
@@ -3424,10 +3391,8 @@ def buildErrorPage(title, message) {
 }
 
 def buildNotification(text) {
-	if (notifyIncludeHubName)
-		return "${location.name} - ${text}"
-	else
-		return text
+	if (notifyIncludeHubName) { return "${location.name} - ${text}" }
+	else { return text }
 }
 
 def checkForUpdates() {
@@ -3453,10 +3418,10 @@ def checkForUpdates() {
 
 		if (autoUpdateMode != "Never") {
 			if (autoUpdateMode == "Include") {
-				packagesWithUpdates.removeIf { hasUpdate -> appsToAutoUpdate.find { it == hasUpdate} == null }
+				packagesWithUpdates.removeIf { hasUpdate -> appsToAutoUpdate.find { it == hasUpdate } == null }
 			}
 			else if (autoUpdateMode == "Exclude") {
-				packagesWithUpdates.removeIf { hasUpdate -> appsNotToAutoUpdate.find { it == hasUpdate} != null }
+				packagesWithUpdates.removeIf { hasUpdate -> appsNotToAutoUpdate.find { it == hasUpdate } != null }
 			}
 
 			if (packagesWithUpdates?.size() > 0) {
@@ -3604,8 +3569,9 @@ def initializeRollbackState(action) {
 def getInstalledPackages(onlyWithOptional) {
 	def pkgsToList = [:]
 	for (pkg in state.manifests) {
-		if (!onlyWithOptional || pkg.value.apps?.find {it -> it.required == false } || pkg.value.drivers?.find {it -> it.required == false })
+		if (!onlyWithOptional || getOptionalAppsFromManifest(pkg.value) || getOptionalDriversFromManifest(pkg.value)) {
 			pkgsToList[pkg.key] = pkg.value.packageName
+		}
 	}
 	pkgsToList = pkgsToList.sort { it -> it.value }
 	return pkgsToList
@@ -3614,10 +3580,8 @@ def getInstalledPackages(onlyWithOptional) {
 def isAppInstalled(manifest, id) {
 	for (app in manifest.apps) {
 		if (app.id == id) {
-			if (app.heID != null)
-				return true
-			else
-				return false
+			if (app.heID != null) { return true }
+			else { return false }
 		}
 	}
 	return false
@@ -3626,22 +3590,8 @@ def isAppInstalled(manifest, id) {
 def isDriverInstalled(manifest, id) {
 	for (driver in manifest.drivers) {
 		if (driver.id == id) {
-			if (driver.heID != null)
-				return true
-			else
-				return false
-		}
-	}
-	return false
-}
-
-def isBundleInstalled(manifest, id) {
-	for (bundle in manifest.bundles) {
-		if (bundle.id == id) {
-			if (bundle.heID != null) // does the bundle get a heID
-				return true
-			else
-				return false
+			if (driver.heID != null) { return true }
+			else { return false }
 		}
 	}
 	return false
@@ -3734,7 +3684,7 @@ def downloadFile(file) {
 }
 
 def downloadFileBinary(file) {
-    logInfo "In new test routine"
+	logInfo "In new test routine"
 //    def fileName = file.tokenize('/')[-1]
 	try {
 		def params = [
@@ -3745,14 +3695,14 @@ def downloadFileBinary(file) {
 		]
 		def result = null
 		httpGet(params) { response ->
-            if (response.status == 200) {
-                // The binary data is in response.data
-                byte[] fileBytes = response.data.getBytes()
+			if (response.status == 200) {
+				// The binary data is in response.data
+				byte[] fileBytes = response.data.getBytes()
 
-                result = fileBytes
-            }
-        }
-        logInfo "returning result data"
+				result = fileBytes
+			}
+		}
+		logInfo "returning result data"
 		return result
 	}
 	catch (e) {
@@ -3780,10 +3730,12 @@ def downloadFileAsync(String file, String callback, Map data = null) {
 def downloadFileAsyncCallback(resp, data) {
 	def result = null
 	try {
-		if (resp.status >= 200 && resp.status <= 299)
+		if (resp.status >= 200 && resp.status <= 299) {
 			result = resp.data
-		else
+		}
+		else {
 			logInfo "Skip download of ${data['file']}: Received response ${resp.status} Please notify the package developer."
+		}
 	}
 	catch (e) {
 		logInfo "Skip download of ${data['file']}: ${e} Please notify the package developer."
@@ -3808,18 +3760,17 @@ def getMultipleJSONFilesCallback(resp, data) {
 		downloadQueue[data.batchid]?.results[data.uri]?.result = resp
 		downloadQueue[data.batchid]?.results[data.uri]?.complete = true
 
-		def queuedItem = downloadQueue[data.batchid].results.find { k, v -> v.queued == true}
+		def queuedItem = downloadQueue[data.batchid].results.find { k, v -> v.queued == true }
 		if (queuedItem != null) {
 			def itemValue = queuedItem.value
 			itemValue.queued = false
 			getJSONFileAsync(queuedItem.key, getMultipleJSONFilesCallback, [batchid: data.batchid, uri: queuedItem.key, callback: itemValue.callback, statusCallback: itemValue.statusCallback, data: itemValue.data])
 		}
-		else if (downloadQueue[data.batchid].results.count { k, v -> v.complete == true} == downloadQueue[data.batchid].totalBatchSize) {
+		else if (downloadQueue[data.batchid].results.count { k, v -> v.complete == true } == downloadQueue[data.batchid].totalBatchSize) {
 			result = downloadQueue[data.batchid].results
 		}
 	}
-	if (result != null)
-		"${data.callback}"(result, data.data)
+	if (result != null) { "${data.callback}"(result, data.data) }
 }
 
 def getMultipleJSONFiles(uriList, completeCallback, statusCallback, data = null) {
@@ -3838,7 +3789,7 @@ def getMultipleJSONFiles(uriList, completeCallback, statusCallback, data = null)
 		downloadQueue[batchid] = [totalBatchSize: uriList.size(), results: [:]]
 
 		for (uri in uriList) {
-			if (downloadQueue[batchid].results.count { k, v -> v.queued == false} < maxDownloadQueueSize) {
+			if (downloadQueue[batchid].results.count { k, v -> v.queued == false } < maxDownloadQueueSize) {
 				downloadQueue[batchid].results[uri] = [complete: false, result: null, queued: false]
 				getJSONFileAsync(uri, getMultipleJSONFilesCallback, [batchid: batchid, uri: uri, callback: completeCallback, statusCallback: statusCallback, data: data])
 			}
@@ -3872,8 +3823,9 @@ def getJSONAsyncResult(resp, data) {
 def getOptionalAppsFromManifest(manifest) {
 	def appsList = [:]
 	for (app in manifest?.apps) {
-		if (app.required == false)
+		if (app.required == false) {
 			appsList << ["${app.id}":app.name]
+		}
 	}
 	return appsList
 }
@@ -3881,8 +3833,9 @@ def getOptionalAppsFromManifest(manifest) {
 def getOptionalDriversFromManifest(manifest) {
 	def driversList = [:]
 	for (driver in manifest?.drivers) {
-		if (driver.required == false)
+		if (driver.required == false) {
 			driversList << ["${driver.id}":driver.name]
+		}
 	}
 	return driversList
 }
@@ -3890,8 +3843,9 @@ def getOptionalDriversFromManifest(manifest) {
 def getOptionalBundlesFromManifest(manifest) {
 	def bundlesList = [:]
 	for (bundle in manifest?.bundles) {
-		if (bundle.required == false)
+		if (bundle.required == false) {
 			bundlesList << ["${bundle.id}":bundle.name]
+		}
 	}
 	return bundlesList
 }
@@ -3899,8 +3853,9 @@ def getOptionalBundlesFromManifest(manifest) {
 def getRequiredAppsFromManifest(manifest) {
 	def appsList = [:]
 	for (app in manifest.apps) {
-		if (app.required == true || app.required == "true")
+		if (app.required == true || app.required == "true") {
 			appsList << ["${app.id}":app]
+		}
 	}
 	return appsList
 }
@@ -3908,8 +3863,9 @@ def getRequiredAppsFromManifest(manifest) {
 def getRequiredDriversFromManifest(manifest) {
 	def driversList = [:]
 	for (driver in manifest.drivers) {
-		if (driver.required == true || driver.required == "true")
+		if (driver.required == true || driver.required == "true") {
 			driversList << ["${driver.id}":driver]
+		}
 	}
 	return driversList
 }
@@ -3917,22 +3873,24 @@ def getRequiredDriversFromManifest(manifest) {
 def getRequiredBundlesFromManifest(manifest) {
 	def bundlesList = [:]
 	for (bundle in manifest.bundles) {
-		if (bundle.required == true || bundle.required == "true")
+		if (bundle.required == true || bundle.required == "true") {
 			bundlesList << ["${bundle.id}":bundle]
+		}
 	}
 	return bundlesList
 }
 
 def getInstalledManifest(pkgId) {
 	for (pkg in state.manifests) {
-		if (pkg.key == pkgId)
+		if (pkg.key == pkgId) {
 			return pkg.value
+		}
 	}
 	return null
 }
 
 def verifyHEVersion(versionStr) {
-	if (versionStr.size() <1) return false
+	if (versionStr.size() <1) { return false }
 	def installedVersionParts = location.hub.firmwareVersionString.split(/\./)
 	def requiredVersionParts = versionStr.split(/\./)
 
@@ -3956,8 +3914,7 @@ def compareVersions(oldVersion, newVersion) {
 	newVersion = newVersion.replaceAll("[^\\d.]", "")
 	oldVersion = oldVersion?.replaceAll("[^\\d.]", "")
 
-	if (newVersion == oldVersion)
-		return 0
+	if (newVersion == oldVersion) { return 0 }
 
 	def oldVersionParts = oldVersion?.split(/\./)
 	def newVersionParts = newVersion.split(/\./)
@@ -3980,8 +3937,7 @@ def newVersionAvailable(item, installedItem, beta) {
 	def versionStr = beta && item.betaVersion != null ? item?.betaVersion : item?.version
 	def installedVersionStr = installedItem.beta ? (installedItem?.betaVersion ?: installedItem?.version) : installedItem?.version
 
-	if (versionStr == null)
-		return result
+	if (versionStr == null) { return result }
 	if (installedVersionStr == null) {
 		result.newVersion = true
 		return result // Version scheme has changed, force an upgrade
@@ -4042,11 +3998,11 @@ def login() {
 					textParser: true,
 					ignoreSSLIssues: true
 				]
-			)
-			{ resp ->
-				logDebug resp.data?.text 
-				if (resp.data?.text?.contains("The login information you supplied was incorrect."))
+			) { resp ->
+				logDebug resp.data?.text
+				if (resp.data?.text?.contains("The login information you supplied was incorrect.")) {
 					result = false
+				}
 				else {
 					state.cookie = resp?.headers?.'Set-Cookie'?.split(';')?.getAt(0)
 					result = true
@@ -4059,8 +4015,9 @@ def login() {
 		}
 		return result
 	}
-	else
+	else {
 		return true
+	}
 }
 
 // App installation methods
@@ -4090,8 +4047,7 @@ def installApp(appCode) {
 				getAppSource(result)
 				completedActions["appInstalls"] << result
 			}
-			else
-				result = null
+			else { result = null }
 		}
 		return result
 	}
@@ -4101,23 +4057,80 @@ def installApp(appCode) {
 	return null
 }
 
-// def upgradeApp(id,appCode) {} moved to top
+def upgradeApp(id,appCode) {
+	return withHttpRetry("Error upgrading app", 2, 1000) {
+		def originalVersion = getAppVersion(id)
+		def originalLastModified
+		def metadataParams = [
+			uri: getBaseUrl(),
+			path: "/hub2/userAppTypes",
+			headers: [
+				"Cookie": state.cookie
+			],
+			timeout: 30,
+			ignoreSSLIssues: true
+		]
+		httpGet(metadataParams) { resp ->
+			originalLastModified = resp.data?.find { it.id?.toString() == id?.toString() }?.lastModified?.toString()
+		}
+		if (!originalLastModified) {
+			throw new IllegalStateException("Error retrieving app editor metadata for ${id}: response did not contain lastModified")
+		}
+		def params = [
+			uri: getBaseUrl(),
+			path: "/app/ajax/update",
+			requestContentType: "application/x-www-form-urlencoded",
+			headers: [
+				"Connection": 'keep-alive',
+				"Cookie": state.cookie
+			],
+			body: [
+				id: id,
+				version: originalVersion,
+				source: appCode
+			],
+			timeout: 420,
+			ignoreSSLIssues: true
+		]
+		def result = false
+		try {
+			httpPost(params) { resp ->
+				result = resp.data.status == "success"
+				if (!result) {
+					try { log.error "Error upgrading app ${id}: server responded with non-success status, full response: ${resp.data}" } catch (ignored) {}
+					recordLastUpgradeError("Error upgrading app ${id}: non-success status, full response: ${resp.data}")
+				}
+			}
+		}
+		catch (e) {
+			def timeoutCause = e
+			while (timeoutCause != null && !(timeoutCause instanceof java.net.SocketTimeoutException)) {
+				timeoutCause = timeoutCause.cause
+			}
+			if (!(timeoutCause instanceof java.net.SocketTimeoutException) || !timeoutCause.message?.toLowerCase()?.contains("read timed out")) {
+				throw e
+			}
+			return waitForAppVersionChange(id, originalVersion, originalLastModified)
+		}
+		result
+	}
+}
 
 def uninstallApp(id) {
 	if (location.hub.firmwareVersionString >= "2.3.8.128") {
 		try {
 			def params = [
 				uri: getBaseUrl(),
-				path: "/app/edit/deleteJsonSafe/$id", 
+				path: "/app/edit/deleteJsonSafe/$id",
 				headers: [
 					"Cookie": state.cookie
 				],
 				timeout: 300,
 				ignoreSSLIssues: true
 			]
-            result = false
- 			httpGet(params) { resp ->
-				if (resp.data.status == true) result = true
+			def result = false
+			httpGet(params) { resp ->
+				if (resp.data.status == true) { result = true }
 			}
 			return result
 		}
@@ -4125,8 +4138,8 @@ def uninstallApp(id) {
 			log.error "Error uninstalling app ${e}"
 			return false
 		}
-
-	} else {
+	}
+	else {
 		try {
 			def params = [
 				uri: getBaseUrl(),
@@ -4145,13 +4158,13 @@ def uninstallApp(id) {
 			]
 			def result = true
 			httpPost(params) { resp ->
-				if (resp.data == null)
+				if (resp.data == null) {
 					result = true
+				}
 				else {
 					def matcherText = resp.data.text.replace("\n","").replace("\r","")
 					def matcher = matcherText.find(/<div class="alert-close close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;<\/span><\/div>(.+?)<\/div>/)
-					if (matcher)
-						result = false
+					if (matcher) { result = false }
 				}
 			}
 			return result
@@ -4286,7 +4299,7 @@ def installDriver(driverCode) {
 			path: "/driver/save",
 			requestContentType: "application/x-www-form-urlencoded",
 			headers: [
-	        		"Connection": 'keep-alive',
+				"Connection": 'keep-alive',
 				"Cookie": state.cookie
 			],
 			body: [
@@ -4304,8 +4317,9 @@ def installDriver(driverCode) {
 				result = resp.headers."Location".replaceAll("https?://127.0.0.1:(?:8080|8443)/driver/editor/","")
 				completedActions["driverInstalls"] << result
 			}
-			else
+			else {
 				result = null
+			}
 		}
 		return result
 	}
@@ -4322,7 +4336,7 @@ def upgradeDriver(id,appCode) {
 			path: "/driver/ajax/update",
 			requestContentType: "application/x-www-form-urlencoded",
 			headers: [
-	    			"Connection": 'keep-alive',
+				"Connection": 'keep-alive',
 				"Cookie": state.cookie
 			],
 			body: [
@@ -4350,16 +4364,16 @@ def uninstallDriver(id) {
 		try {
 			def params = [
 				uri: getBaseUrl(),
-				path: "/driver/editor/deleteJson/$id", 
+				path: "/driver/editor/deleteJson/$id",
 				headers: [
 					"Cookie": state.cookie
 				],
 				timeout: 300,
 				ignoreSSLIssues: true
 			]
-			result = false
- 			httpGet(params) { resp ->
-				if (resp.data.status == true) result = true
+			def result = false
+			httpGet(params) { resp ->
+				if (resp.data.status == true) { result = true }
 			}
 			return result
 		}
@@ -4367,8 +4381,8 @@ def uninstallDriver(id) {
 			log.error "Error uninstalling app ${e}"
 			return false
 		}
-
-	} else {
+	}
+	else {
 		try {
 			def params = [
 				uri: getBaseUrl(),
@@ -4387,13 +4401,13 @@ def uninstallDriver(id) {
 			]
 			def result = true
 			httpPost(params) { resp ->
-				if (resp.data == null)
+				if (resp.data == null) {
 					result = true
+				}
 				else {
 					def matcherText = resp.data.text.replace("\n","").replace("\r","")
 					def matcher = matcherText.find(/<div class="alert-close close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;<\/span><\/div>(.+?)<\/div>/)
-					if (matcher)
-						result = false
+					if (matcher) { result = false }
 				}
 			}
 			return result
@@ -4492,8 +4506,9 @@ def waitForAppVersionChange(id, originalVersion, originalLastModified, maxWaitSe
 		}
 
 		def remainingMs = deadline - now()
-		if (remainingMs <= 0)
+		if (remainingMs <= 0) {
 			break
+		}
 		pauseExecution(Math.min(5000L, remainingMs).toInteger())
 	}
 
@@ -4505,16 +4520,17 @@ def waitForAppVersionChange(id, originalVersion, originalLastModified, maxWaitSe
 // File Installation Methods
 def installFile(id, fileName, contents) {
 	if (location.hub.firmwareVersionString >= "2.3.4.134") {
-	    try {
-	      	uploadHubFile("${fileName}",contents.getBytes("UTF-8"))
-	      	return true
+		try {
+			uploadHubFile("${fileName}",contents.getBytes("UTF-8"))
+			return true
 		}
 		catch (e) {
 			log.error "Error installing file: ${e}"
 		}
 		return false
-	} else {
-	    try {
+	}
+	else {
+		try {
 			def params = [
 				uri: getBaseUrl(),
 				path: "/hub/fileManager/upload",
@@ -4561,7 +4577,8 @@ def installFileBinary(id, fileName, contents) {
 			log.error "Error installing file: ${e}"
 		}
 		return false
-	} else {
+	}
+	else {
 		try {
 			def params = [
 				uri: getBaseUrl(),
@@ -4601,16 +4618,17 @@ Content-Disposition: form-data; name="folder"
 
 def uninstallFile(id, fileName) {
 	if (location.hub.firmwareVersionString >= "2.3.4.134") {
-	    try {
-	      	deleteHubFile("${fileName}")
-	      	return true
+		try {
+			deleteHubFile("${fileName}")
+			return true
 		}
 		catch (e) {
 			log.error "Error installing file: ${e}"
 		}
 		return false
-	} else {
-	    try {
+	}
+	else {
+		try {
 			def params = [
 				uri: getBaseUrl(),
 				path: "/hub/fileManager/delete",
@@ -4629,7 +4647,7 @@ def uninstallFile(id, fileName) {
 			httpPost(params) { resp ->
 
 			}
-		return true
+			return true
 		}
 		catch (e) {
 			log.error "Error uninstalling file: ${e}"
@@ -4644,11 +4662,11 @@ def installBundle(bundleLocation, bundlePrimary=false) {
 		try {
 			def params = [
 				uri: "${getBaseUrl()}/bundle2/uploadZipFromUrl?url=${URLEncoder.encode(bundleLocation, "UTF-8")}&pwd=&private=$bundlePrimary",
-	 			headers: [
+				headers: [
 					"Connection": 'keep-alive',
 					"Cookie": state.cookie
 				],
-	 			timeout: 300,
+				timeout: 300,
 				ignoreSSLIssues: true
 			]
 
@@ -4661,29 +4679,29 @@ def installBundle(bundleLocation, bundlePrimary=false) {
 			log.error "Error installing bundle: ${e}"
 		}
 		return false
-
-	} else {
+	}
+	else {
 		try {
-      	  def params = [
-      	      uri: getBaseUrl(),
-      	      path: "/bundle/uploadZipFromUrl",
-      	      headers: [
-      	          "Accept": '*/*', // */
-      	          "ContentType": 'text/plain; charset=utf-8',
-			    "Connection": 'keep-alive',
-      	          "Cookie": state.cookie
-      	      ],
- 			body: groovy.json.JsonOutput.toJson(
-				url: bundleLocation,
-				installer: bundlePrimary,
-				pwd: ""
-			),
-      	      timeout: 420,
-      	      ignoreSSLIssues: true
-      	  ]
+			def params = [
+				uri: getBaseUrl(),
+				path: "/bundle/uploadZipFromUrl",
+				headers: [
+					"Accept": '*/*', // */
+					"ContentType": 'text/plain; charset=utf-8',
+					"Connection": 'keep-alive',
+					"Cookie": state.cookie
+				],
+				body: groovy.json.JsonOutput.toJson(
+					url: bundleLocation,
+					installer: bundlePrimary,
+					pwd: ""
+				),
+				timeout: 420,
+				ignoreSSLIssues: true
+			]
 			httpPost(params) { resp ->
 
-      	  }
+			}
 			return true
 		}
 		catch (e) {
@@ -4695,57 +4713,59 @@ def installBundle(bundleLocation, bundlePrimary=false) {
 
 
 def uninstallBundle(bundleName) {
-// Bundles don't return an ID when added, the ID has to be extracted by scraping /bundles/list
+	// Bundles don't return an ID when added, the ID has to be extracted by scraping /bundles/list
 
-// in platform v2.3.2 getInstalledBundlesList() was added,
-//     A function returning a list of Maps with attributes id, name, and namespace, one Map per bundle
+	// in platform v2.3.2 getInstalledBundlesList() was added,
+	//     A function returning a list of Maps with attributes id, name, and namespace, one Map per bundle
 
-    if (location.hub.firmwareVersionString >= "2.3.2.120") {
-    	  HEid = getInstalledBundlesList().findAll{it.name == bundleName}.id[0]
-    }
-    else {
-	  def gIB = []
-        def params = [
-    	      uri: getBaseUrl(),
-    	      path: "/bundle/list",
-    	      contentType: "text/html",
-    	      textParser: true,
-    	      headers: [
-	        "Connection": 'keep-alive',
-	        "Cookie": cookie
-    	      ],
-    	      ignoreSSLIssues: true
-    	  ]
+	if (location.hub.firmwareVersionString >= "2.3.2.120") {
+		HEid = getInstalledBundlesList().findAll { it.name == bundleName }.id[0]
+	}
+	else {
+		def gIB = []
+		def params = [
+			uri: getBaseUrl(),
+			path: "/bundle/list",
+			contentType: "text/html",
+			textParser: true,
+			headers: [
+				"Connection": 'keep-alive',
+				"Cookie": cookie
+			],
+			ignoreSSLIssues: true
+		]
 
-    	  try {
-    	      httpGet(params) { resp ->
-			if(resp!= null) {
-				def matcherText = resp.data.text.replace("\n","").replace("\r","")
-				def matcher = matcherText.findAll(/(<tr class="bundle-row" data-bundle-id="[^<>]+">.*?<\/tr>)/).each {
-					def allFields = it.findAll(/(<td .*?<\/td>)/) // { match,f -> return f }
-					def id = it.find(/data-bundle-id="([^"]+)"/) { match,i -> return i.trim() }
-					def name = allFields[0].find(/title="([^"]+)/) { match,t -> return t.trim() }
-					gIB += [id:id,name:name]
-    	          		}
-    	         } else {
-    	              log.error "Null Response"
-    	              return false
-    	          }
-    	      }
-    	  } catch (exception) {
-    	      log.error "Read Ext Error: ${exception.message}"
-    	      return false;
-    	  }
+		try {
+			httpGet(params) { resp ->
+				if(resp != null) {
+					def matcherText = resp.data.text.replace("\n","").replace("\r","")
+					def matcher = matcherText.findAll(/(<tr class="bundle-row" data-bundle-id="[^<>]+">.*?<\/tr>)/).each {
+						def allFields = it.findAll(/(<td .*?<\/td>)/) // { match,f -> return f }
+						def id = it.find(/data-bundle-id="([^"]+)"/) { match,i -> return i.trim() }
+						def name = allFields[0].find(/title="([^"]+)/) { match,t -> return t.trim() }
+						gIB += [id:id,name:name]
+					}
+				}
+				else {
+					log.error "Null Response"
+					return false
+				}
+			}
+		}
+		catch (exception) {
+			log.error "Read Ext Error: ${exception.message}"
+			return false
+		}
 
-    	  HEid = gIB.findAll{it.name == bundleName}.id[0]
-    }
+		HEid = gIB.findAll { it.name == bundleName }.id[0]
+	}
 
-// let's delete the Bundle's HEid found above
-    if (location.hub.firmwareVersionString >= "2.3.8.108") {
+	// let's delete the Bundle's HEid found above
+	if (location.hub.firmwareVersionString >= "2.3.8.108") {
 		try {
 			def params = [
 				uri: "${getBaseUrl()}/bundle/deleteJson/$HEid?full=true",
-	 			headers: [
+				headers: [
 					"Connection": 'keep-alive',
 					"Cookie": state.cookie
 				],
@@ -4764,14 +4784,14 @@ def uninstallBundle(bundleName) {
 		}
 
 		return false
-
-    } else {
+	}
+	else {
 		try {
 			params = [
 				uri: getBaseUrl(),
 				path: "/bundle/delete/$HEid",
 				headers: [
-		        		"Connection": 'keep-alive',
+					"Connection": 'keep-alive',
 					"Cookie": state.cookie
 				],
 				timeout: 300,
@@ -4786,14 +4806,13 @@ def uninstallBundle(bundleName) {
 			log.error "Error uninstalling file: ${e}"
 		}
 		return false
-    }
+	}
 }
 
 def setBackgroundStatusMessage(msg, level="info") {
-	if (statusMessage == null)
-		statusMessage = ""
-	if (level == "warn") log.warn msg
-	if (settings?.txtEnable != false && level == "info") log.info msg
+	if (statusMessage == null) { statusMessage = "" }
+	if (level == "warn") { log.warn msg }
+	if (settings?.txtEnable != false && level == "info") { log.info msg }
 	statusMessage += "${msg}<br>"
 }
 
@@ -4802,8 +4821,7 @@ def getBackgroundStatusMessage() {
 }
 
 def triggerError(title, message, runInBackground) {
-	if (runInBackground == true)
-		return message
+	if (runInBackground == true) { return message }
 	errorOccurred = true
 	errorTitle = title
 	errorMessage = message
@@ -4829,43 +4847,52 @@ def complete(title, message, done = false, appID = null) {
 			paragraph "<b>${title}</b>"
 			paragraph message
 			showHideNextButton(true)
-			if (appID != null)
-				redirectToAppInstall(appID)
+			if (appID != null) { redirectToAppInstall(appID) }
 		}
 	}
 }
 
 def rollback(error, runInBackground) {
 	def manifest = null
-	if (installAction == "modify")
+	if (installAction == "modify") {
 		manifest = getInstalledManifest(pkgModify)
-	else if (installAction == "uninstall")
+	}
+	else if (installAction == "uninstall") {
 		manifest = manifestForRollback
-	else if (installAction == "update")
+	}
+	else if (installAction == "update") {
 		manifest = manifestForRollback
+	}
 	setBackgroundStatusMessage("Fatal error occurred, rolling back")
 	if (installAction == "install" || installAction == "modify" || installAction == "update") {
-		for (installedApp in completedActions["appInstalls"])
+		for (installedApp in completedActions["appInstalls"]) {
 			uninstallApp(installedApp)
-		for (installedDriver in completedActions["driverInstalls"])
+		}
+		for (installedDriver in completedActions["driverInstalls"]) {
 			uninstallDriver(installedDriver)
-		for (installedFile in completedActions["fileInstalls"])
+		}
+		for (installedFile in completedActions["fileInstalls"]) {
 			uninstallFile(installedFile.id, installedFile.name)
-		for (installedBundle in completedActions["bundleInstalls"])
+		}
+		for (installedBundle in completedActions["bundleInstalls"]) {
 			uninstallBundle(installedBundle.name)
+		}
 	}
 	if (installAction == "modify" || installAction == "update") {
-		for (installedApp in completedActions["appInstalls"])
+		for (installedApp in completedActions["appInstalls"]) {
 			getAppByHEId(manifest, installedApp).heID = null
-		for (installedDriver in completedActions["driverInstalls"])
+		}
+		for (installedDriver in completedActions["driverInstalls"]) {
 			getDriverByHEId(manifest, installedDriver).heID = null
+		}
 	}
 	if (installAction == "modify" || installAction == "uninstall") {
 		for (uninstalledApp in completedActions["appUninstalls"]) {
 			def newHeID = installApp(uninstalledApp.source)
 			def app = getAppById(manifest, uninstalledApp.id)
-			if (app?.oauth)
+			if (app?.oauth) {
 				enableOAuth(newHeID)
+			}
 			app?.heID = newHeID
 		}
 		for (uninstalledDriver in completedActions["driverUninstalls"]) {
@@ -4879,8 +4906,9 @@ def rollback(error, runInBackground) {
 			def location = getItemDownloadLocation(uninstalledFile)
 			def contents = isBinary ? downloadFileBinary(location) : downloadFile(location)
 			def fileInstaller = isBinary ? this.&installFileBinary : this.&installFile
-			if (contents == null || !fileInstaller(uninstalledFile.id, uninstalledFile.name, contents))
+			if (contents == null || !fileInstaller(uninstalledFile.id, uninstalledFile.name, contents)) {
 				log.error "Failed to restore file ${uninstalledFile.name} during rollback"
+			}
 		}
 
 		for (uninstalledBundle in completedActions["bundleUninstalls"]) {
@@ -4932,8 +4960,9 @@ def installHPMManifest() {
 			state.manifests[state.repositoryListingJSON.hpm.location] = manifest
 			minimizeStoredManifests()
 		}
-		else
+		else {
 			log.error "Unable to get the app ID of the package manager"
+		}
 	}
 	else if (location.hpmVersion != null && location.hpmVersion != "0") {
 		logDebug "Updating HPM version to ${location.hpmVersion} from previous upgrade"
@@ -4969,8 +4998,8 @@ def updateRepositoryListing() {
 		oldListOfRepositories.removeAll(state.repositoryListingJSON.repositories)  // what's missing?
 		if (oldListOfRepositories) {
 			logDebug "missingRepositories: $oldListOfRepositories"
-		  installedRepositories.removeAll(oldListOfRepositories.location)
-		  logInfo "A repository was removed, ${oldListOfRepositories.location}"
+			installedRepositories.removeAll(oldListOfRepositories.location)
+			logInfo "A repository was removed, ${oldListOfRepositories.location}"
 		}
 
 		app.updateSetting("installedRepositories", installedRepositories)
@@ -4982,47 +5011,37 @@ def updateRepositoryListing() {
 def copyInstalledItemsToNewManifest(srcManifest, destManifest) {
 	def srcInstalledApps = srcManifest.apps?.findAll { it -> it.heID != null }
 	def srcInstalledDrivers = srcManifest.drivers?.findAll { it -> it.heID != null }
-	def switchedToPackageVersion = false
-	if (srcManifest.version == null && destManifest.version != null)
-		switchedToPackageVersion = true
 
 	for (app in srcInstalledApps) {
 		def destApp = destManifest.apps?.find { it -> it.id == app.id }
-		if (destApp && destApp.heID == null)
-			destApp.heID = app.heID
-		if (switchedToPackageVersion) {
-			destApp.remove("version")
-			destApp.remove("betaVersion")
-		}
+		if (destApp == null) { continue }
+		if (destApp.heID == null) { destApp.heID = app.heID }
 	}
 
 	for (driver in srcInstalledDrivers) {
 		def destDriver = destManifest.drivers?.find { it -> it.id == driver.id }
-		if (destDriver && destDriver.heID == null)
-			destDriver.heID = driver.heID
-		if (switchedToPackageVersion) {
-			destDriver.remove("version")
-			destDriver.remove("betaVersion")
-		}
+		if (destDriver == null) { continue }
+		if (destDriver.heID == null) { destDriver.heID = driver.heID }
 	}
 
-	if (srcManifest.payPalUrl != null)
-		destManifest.payPalUrl = srcManifest.payPalUrl
-
-	if (srcManifest.gitHubUrl != null)
-		destManifest.gitHubUrl = srcManifest.gitHubUrl
+	if (srcManifest.payPalUrl != null) { destManifest.payPalUrl = srcManifest.payPalUrl }
+	if (srcManifest.gitHubUrl != null) { destManifest.gitHubUrl = srcManifest.gitHubUrl }
 }
 
 def minimizeStoredManifests() {
 	for (manifest in state.manifests) {
-		if (manifest.value.licenseFile != null)
+		if (manifest.value.licenseFile != null) {
 			manifest.value.remove("licenseFile")
-		if (manifest.value.releaseNotes != null)
+		}
+		if (manifest.value.releaseNotes != null) {
 			manifest.value.remove("releaseNotes")
-		if (manifest.value.dateReleased != null)
+		}
+		if (manifest.value.dateReleased != null) {
 			manifest.value.remove("dateReleased")
-		if (manifest.value.minimumHEVersion != null)
+		}
+		if (manifest.value.minimumHEVersion != null) {
 			manifest.value.remove("minimumHEVersion")
+		}
 	}
 }
 
@@ -5049,14 +5068,12 @@ def downloadFileManagerFiles(manifest) {
 
 def findMatchingAppOrDriver(installedList, item) {
 	def matchedItem = installedList.find { it -> it.title == item.name && it.namespace == item.namespace}
-	if (matchedItem != null)
-		return matchedItem
+	if (matchedItem != null) { return matchedItem }
 
 	if (item.alternateNames) {
 		for (altName in item.alternateNames) {
 			matchedItem = installedList.find { it -> it.title == altName.name && it.namespace == altName.namespace}
-			if (matchedItem != null)
-				return matchedItem
+			if (matchedItem != null) { return matchedItem }
 		}
 	}
 }
@@ -5068,12 +5085,11 @@ def shouldInstallBeta(item) {
 
 def getItemDownloadLocation(item) {
 	def betaObjects = betaObjList()
-		if (item.betaLocation != null && betaObjects.contains(item.name))
-			return item.betaLocation 
+	if (item.betaLocation != null && betaObjects.contains(item.name)) { return item.betaLocation }
 	return item.location
 }
 
-def betaObjList() { 
+def betaObjList() {
 	def betaObjects = (pkgBetaOn ?: []).toSet()
 	def manifests = state.manifests ?: [:]
 
@@ -5081,17 +5097,15 @@ def betaObjList() {
 		if (betaObjects.contains(manifest.packageName)) {
 			[manifest.drivers, manifest.bundles, manifest.apps]
 				.findAll { it }
-		      	.each { it.each { betaObjects.add(it.name) } }
+				.each { it.each { betaObjects.add(it.name) } }
 		}
 	}
 	return betaObjects.toList()
 }
 
 def getItemVersion(item) {
-	if (item == null)
-		return null
-	if (item.beta)
-		return item.betaVersion + " beta"
+	if (item == null) { return null }
+	if (item.beta) { return item.betaVersion + " beta" }
 	return item.version
 }
 
@@ -5146,8 +5160,9 @@ def withHttpRetry(context, maxAttempts, delayMs, Closure action) {
 		catch (e) {
 			try { log.error "${context} (attempt ${attempt}/${maxAttempts}): ${describeHttpError(e)}" } catch (ignored) { }
 			recordLastUpgradeError("${context} (attempt ${attempt}/${maxAttempts}): ${describeHttpError(e)}")
-			if (attempt >= maxAttempts)
+			if (attempt >= maxAttempts) {
 				return null
+			}
 			attempt++
 			pauseExecution(delayMs)
 		}
@@ -5163,18 +5178,18 @@ def getDriverList() {
 			headers: [
 				Cookie: state.cookie
 			],
-		  ignoreSSLIssues: true
-		  ]
+			ignoreSSLIssues: true
+		]
 
 		try {
 			httpGet(params) { resp ->
-			resp.data.each {result += [id:it.id.toString(), title:it.name, namespace:it.namespace, usedBy:it.usedBy]} 
+				resp.data.each { result += [id:it.id.toString(), title:it.name, namespace:it.namespace, usedBy:it.usedBy] }
 			}
-		} catch (e) {
+		}
+		catch (e) {
 			log.error "Error retrieving installed drivers: ${e}"
 		}
-
-	} 
+	}
 	else {
 		def params = [
 			uri: getBaseUrl(),
@@ -5182,26 +5197,28 @@ def getDriverList() {
 			headers: [
 				Cookie: state.cookie
 			],
-		  ignoreSSLIssues: true
-		  ]
+			ignoreSSLIssues: true
+		]
 
 		try {
 			httpGet(params) { resp ->
 				for (driver in resp.data.drivers) {
-					if (driver.type == "usr")
+					if (driver.type == "usr") {
 						result += [id:driver.id.toString(),title:driver.name,namespace:driver.namespace]
+					}
 				}
 			}
-		} catch (e) {
+		}
+		catch (e) {
 			log.error "Error retrieving installed drivers: ${e}"
 		}
 	}
 	return result
 }
 
-def getFormat(type, myText=""){            // Modified from @Stephack Code
-	if(type == "line") return "<hr style='background-color:#1A77C9; height: 1px; border: 0;'>"
-	if(type == "title") return "<h2 style='color:#1A77C9;font-weight: bold'>${myText}</h2>"
+def getFormat(type, myText="") {            // Modified from @Stephack Code
+	if (type == "line") { return "<hr style='background-color:#1A77C9; height: 1px; border: 0;'>" }
+	if (type == "title") { return "<h2 style='color:#1A77C9;font-weight: bold'>${myText}</h2>" }
 }
 
 def displayHeader(def txt = '') {
@@ -5226,8 +5243,9 @@ def nonIconTagsHtml(pkg) {
 	def tagsHtml = '<div style="display:table-cell;width: 100%;">'
 	def i = 0
 	for (tag in pkg.tags) {
-		if (!state.categoriesAndTags.tags.contains(tag))
+		if (!state.categoriesAndTags.tags.contains(tag)) {
 			continue
+		}
 		if (i >= 5) {
 			tagsHtml += "... "
 			break
@@ -5237,30 +5255,38 @@ def nonIconTagsHtml(pkg) {
 			i++
 		}
 	}
-	if (tagsHtml != "")
-		return tagsHtml + "</div>"
+	if (tagsHtml != "") { return tagsHtml + "</div>" }
 	return ""
 }
 
 def renderPackageButton(pkg, i) {
 	def badges = ""
-	if (hasTag(pkg, "ZWave"))
+	if (hasTag(pkg, "ZWave")) {
 		badges += '<i class="material-icons he-zwave" title="Z-Wave"></i>'
-	if (hasTag(pkg, "Zigbee"))
+	}
+	if (hasTag(pkg, "Zigbee")) {
 		badges += '<i class="material-icons he-zigbee" title="Zigbee"></i>'
-	if (hasTag(pkg, "Matter"))
-	if (hasTag(pkg, "Cloud"))
+	}
+	if (hasTag(pkg, "Matter")) {
+	}
+	if (hasTag(pkg, "Cloud")) {
 		badges += '<i class="material-icons material-icons-outlined" title="Cloud" style="font-size: 14pt">cloud</i>'
-	if (hasTag(pkg, "LAN"))
+	}
+	if (hasTag(pkg, "LAN")) {
 		badges += '<i class="material-icons material-icons-outlined" title="LAN" style="font-size: 14pt">wifi</i>'
-	if (pkg.location != '')
+	}
+	if (pkg.location != '') {
 		href(name: "prefPkgInstallPackage${i}", title: "${pkg.name} by ${pkg.author}", required: false, page: "prefInstallChoices", description: pkg.description + " <div>"+nonIconTagsHtml(pkg) +"<div style='text-align: right;display: table-cell;width: 100%;'>" + badges + "</div></div>", params: [location: pkg.location, payPalUrl: pkg.payPalUrl])
-	if (pkg.installed)
+	}
+	if (pkg.installed) {
 		disableHrefButton("prefPkgInstallPackage${i}")
-	else if (pkg.location == '')
+	}
+	else if (pkg.location == '') {
 		brokenHrefButton("prefPkgInstallPackage${i}")
-	else
+	}
+	else {
 		styleHrefButton("prefPkgInstallPackage${i}")
+	}
 }
 
 def addCss() {
@@ -5268,7 +5294,7 @@ def addCss() {
 		.hpmBroken::before { content: 'close' !important; font-family: 'Material Icons'; transform: none !important; color: crimson }
 		.hpmNoClick::before { content: 'check_box'; font-family: 'Material Icons'; transform: none !important; color: navy }
 		.hpmClick::before { content: 'file_download' !important; font-family: 'Material Icons'; transform: none !important; color: green }
-		.hpmPill { display: inline-block; border: 1px solid #33b5e5; border-radius: 5px 5px; padding-left: 2px; padding-right: 2px; background-color: #33b5e5; color: white; margin-left: 2px; margin-right: 2px; }	
+		.hpmPill { display: inline-block; border: 1px solid #33b5e5; border-radius: 5px 5px; padding-left: 2px; padding-right: 2px; background-color: #33b5e5; color: white; margin-left: 2px; margin-right: 2px; }
 	</style>"""
 }
 
@@ -5293,8 +5319,8 @@ def styleHrefButton(name) {
 }
 
 def showHideNextButton(show) {
-	if(show) paragraph "<script>\$('button[name=\"_action_next\"]').show()</script>"
-	else paragraph "<script>\$('button[name=\"_action_next\"]').hide()</script>"
+	if (show) { paragraph "<script>\$('button[name=\"_action_next\"]').show()</script>" }
+	else { paragraph "<script>\$('button[name=\"_action_next\"]').hide()</script>" }
 }
 
 def redirectToAppInstall(appID) {
@@ -5318,10 +5344,12 @@ def performMigrations() {
 			for (pkg in fileContents.packages) {
 				if (state.manifests[pkg.location]) {
 
-					if (fileContents.gitHubUrl != null)
+					if (fileContents.gitHubUrl != null) {
 						state.manifests[pkg.location].gitHubUrl = fileContents.gitHubUrl
-					if (fileContents.payPalUrl != null)
+					}
+					if (fileContents.payPalUrl != null) {
 						state.manifests[pkg.location].payPalUrl = fileContents.payPalUrl
+					}
 				}
 			}
 		}
@@ -5330,10 +5358,12 @@ def performMigrations() {
 	if (!settings.autoUpdateMode) {
 		autoUpdateMode = "Never"
 		logDebug "Migrating auto updater mode"
-		if (autoUpdates && autoUpdateAll)
+		if (autoUpdates && autoUpdateAll) {
 			autoUpdateMode = "Always"
-		else if (autoUpdates && !autoUpdateAll)
+		}
+		else if (autoUpdates && !autoUpdateAll) {
 			autoUpdateMode = "Include"
+		}
 
 		app.updateSetting("autoUpdateMode", [type: "enum", value: autoUpdateMode])
 		logDebug "Converted update mode to ${autoUpdateMode}"
@@ -5344,8 +5374,7 @@ def performMigrations() {
 // reinstalled, getting a new ID, without HPM's stored manifest ever being re-synced) by looking up
 // the current item list by name. Returns the input unchanged if it's still valid or no match is found.
 def resolveCurrentHeID(currentList, staleHeID, itemName) {
-	if (staleHeID != null && currentList.find { it.id == staleHeID.toString() })
-		return staleHeID
+	if (staleHeID != null && currentList.find { it.id == staleHeID.toString() }) { return staleHeID }
 	def match = currentList.find { it.title == itemName }
 	if (match) {
 		try { log.warn "heID for '${itemName}' was stale (${staleHeID}); found current heID ${match.id}, correcting" } catch (ignored) {}
@@ -5368,20 +5397,21 @@ def getAppList() {
 			headers: [
 				Cookie: state.cookie
 			],
-		    ignoreSSLIssues: true
-		    ]
+			ignoreSSLIssues: true
+		]
 
 		try {
 			httpGet(params) { resp ->
-				resp.data.each {result += [id:it.id.toString(), title:it.name, namespace:it.namespace, oauth:it.oauth, usedBy:it.usedBy]} 
-			}				
+				resp.data.each { result += [id:it.id.toString(), title:it.name, namespace:it.namespace, usedBy:it.usedBy] }
+			}
 
-		} catch (e) {
+		}
+		catch (e) {
 			log.error "Error retrieving installed apps: ${e}"
-		} 
-
-	} else {
-// Thanks to gavincampbell for the code below!
+		}
+	}
+	else {
+		// Thanks to gavincampbell for the code below!
 		def params = [
 			uri: getBaseUrl(),
 			path: "/app/list",
@@ -5389,7 +5419,7 @@ def getAppList() {
 			headers: [
 				Cookie: state.cookie
 			],
-		  ignoreSSLIssues: true
+			ignoreSSLIssues: true
 		]
 
 		try {
@@ -5404,10 +5434,10 @@ def getAppList() {
 				}
 			}
 
-		} catch (e) {
+		}
+		catch (e) {
 			log.error "Error retrieving installed apps: ${e}"
-		} 
-
+		}
 	}
 	return result
 }
